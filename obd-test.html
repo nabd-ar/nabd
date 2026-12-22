@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1116">
+<title>نبض العربية — اختبار OBD</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0e13'/%3E%3Cpath d='M8 20l4-8 4 12 4-10 4 6' stroke='%23ffb020' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0b0e13; --card:#141a22; --card2:#1a2230; --line:#253041; --txt:#e8edf5; --muted:#8b9bb4; --amber:#ffb020; --red:#ef4444; --green:#22c55e; --blue:#4a9eff; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--txt); font-family:"Segoe UI",Tahoma,"Noto Naskh Arabic",Arial,sans-serif; font-size:16px; line-height:1.55; -webkit-text-size-adjust:100%; }
+  .top { padding:calc(14px + env(safe-area-inset-top)) 16px 10px; background:linear-gradient(180deg,#121821,#0b0e13); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; }
+  .brand { font-size:20px; }
+  .brand b { color:var(--amber); font-weight:800; }
+  .sub { font-size:12px; color:var(--muted); margin-top:2px; }
+  main { padding:12px 12px 40px; max-width:560px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; margin-bottom:12px; }
+  .btn { width:100%; min-height:56px; border:0; border-radius:14px; background:linear-gradient(180deg,#ffc247,#f59e0b); color:#201400; font-family:inherit; font-size:18px; font-weight:800; cursor:pointer; }
+  .btn:disabled { filter:grayscale(.5) brightness(.8); }
+  .btn.sm { min-height:40px; font-size:14px; background:var(--card2); color:var(--txt); border:1px solid var(--line); font-weight:700; }
+  .row { display:flex; gap:8px; margin-top:8px; }
+  .pill { display:inline-block; font-size:12.5px; font-weight:700; padding:4px 10px; border-radius:999px; background:#1b2230; color:#9fb0c9; border:1px solid var(--line); }
+  .pill.ok { background:#10251a; color:#6ee7a0; border-color:#1d4030; }
+  .pill.bad { background:#2d1414; color:#ff8b8b; border-color:#4a1d1d; }
+  .pill.busy { background:#2a2010; color:#ffcf7a; border-color:#4a3410; }
+  .msg { margin-top:10px; font-size:14px; padding:11px 12px; border-radius:12px; background:#241a0c; border:1px solid #4a3410; color:#f0d7a8; }
+  .msg b { color:#ffcf7a; }
+  .msg.bad { background:#241012; border-color:#4a1d1d; color:#f0c0c0; }
+  .msg.bad b { color:#ff9a9a; }
+  .msg.ok { background:#0f2118; border-color:#1d4030; color:#b8f0c6; }
+  .kv { font-size:13px; color:var(--muted); margin-top:6px; word-break:break-all; }
+  .kv b { color:var(--txt); font-weight:600; }
+  pre.log { background:#080b10; border:1px solid var(--line); border-radius:12px; padding:10px; margin:10px 0 0; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; line-height:1.5; direction:ltr; text-align:left; white-space:pre-wrap; word-break:break-all; max-height:52vh; overflow:auto; color:#cfe0f5; }
+  pre.log .cmd { color:#ffcf7a; }
+  pre.log .err { color:#ff9a9a; }
+  pre.log .ok { color:#7ee2a8; }
+  .kicker { font-size:13px; color:var(--muted); font-weight:600; margin-bottom:6px; }
+  .small { font-size:12.5px; color:var(--muted); }
+  ul.tips { margin:8px 0 0; padding-inline-start:18px; font-size:12.5px; color:var(--muted); }
+  ul.tips li { margin-bottom:3px; }
+  .foot { text-align:center; font-size:11.5px; color:#5c6c85; padding:14px 0 6px; }
+  .foot a { color:#5c6c85; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">نبض <b>العربية</b></div>
+  <div class="sub">أداة اختبار قارئ OBD — بلوتوث</div>
+</header>
+
+<main>
+
+  <section class="card">
+    <div class="kicker">الحالة</div>
+    <span id="status" class="pill">لسه مبدأتش</span>
+    <div id="deviceInfo" class="kv"></div>
+    <button id="connectBtn" class="btn" style="margin-top:12px">دوّر على الجهاز</button>
+    <div class="row">
+      <button id="clearBtn" class="btn sm">امسح اللوج</button>
+      <button id="copyBtn" class="btn sm">انسخ اللوج</button>
+    </div>
+    <div id="msg"></div>
+  </section>
+
+  <section class="card">
+    <div class="kicker">اللوج — زي ما رجع من الجهاز</div>
+    <pre id="log" class="log">جاهز.</pre>
+    <p class="small" style="margin:10px 0 0">الصفحة دي بتتكلم مع القارئ بس. مفيش أي حاجة بتتخزن على الجهاز، ومفيش أي حاجة بتتبعت لأي سيرفر.</p>
+  </section>
+
+  <section class="card">
+    <div class="kicker">قبل ما تبدأ</div>
+    <ul class="tips">
+      <li>لازم <b>Chrome على أندرويد</b> (أو Chrome/Edge على كمبيوتر). سفاري على آيفون مش بيدعم Web Bluetooth.</li>
+      <li>شغّل الكونتاكت، وحطّ القارئ في منفذ OBD تحت الطارة.</li>
+      <li>لو القارئ فيه زرار، دوسه مرة (بعض الموديلات بتحتاج تفعيل).</li>
+      <li>لو مش ظاهر في القايمة: اتأكد إنه مش متوصل ببرنامج تاني (زي Torque)، وافتح البلوتوث في إعدادات الموبايل.</li>
+    </ul>
+  </section>
+
+  <div class="foot"><a href="./">← رجوع للتطبيق</a></div>
+
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var KNOWN_SERVICES = [
+    0xFFE0, 0xFFF0, 0xFFE5, 0xFFF1, 0x18F0, 0xFFE1,
+    '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART
+    '0000fff0-0000-1000-8000-00805f9b34fb',
+    '0000ffe0-0000-1000-8000-00805f9b34fb'
+  ];
+
+  var $ = function (id) { return document.getElementById(id); };
+  var device = null, server = null, writeChar = null, notifyChar = null;
+  var rxBuf = '', rxWaiters = [];
+
+  function setStatus(text, cls) {
+    var el = $('status');
+    el.textContent = text;
+    el.className = 'pill' + (cls ? ' ' + cls : '');
+  }
+
+  function showMsg(html, cls) {
+    var el = $('msg');
+    el.innerHTML = html ? html : '';
+    el.className = 'msg' + (cls ? ' ' + cls : '');
+    if (!html) el.style.display = 'none'; else el.style.display = 'block';
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function log(text, cls) {
+    var el = $('log');
+    var span = document.createElement('span');
+    if (cls) span.className = cls;
+    span.textContent = text;
+    el.appendChild(span);
+    el.appendChild(document.createTextNode('\n'));
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function logRaw(label, raw) {
+    // بنعرض الرد بالحرف، مع تعليم \r و\n عشان يبانوا
+    var shown = String(raw).replace(/\r/g, '⏎').replace(/\n/g, '⏎\n');
+    log(label + ' → ' + shown);
+  }
+
+  /* ---------- فحص الدعم ---------- */
+  function supportProblem() {
+    var ua = navigator.userAgent || '';
+    var isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document);
+    var isAndroid = /Android/i.test(ua);
+    var isChrome = /Chrome\//.test(ua) && !/EdgA?\//.test(ua) === false ? true : /Chrome\//.test(ua);
+    var isSecure = (typeof isSecureContext === 'undefined') ? (location.protocol === 'https:') : isSecureContext;
+
+    if (!('bluetooth' in navigator)) {
+      if (isIOS) {
+        return {
+          html: '<b>سفاري على آيفون مش بيدعم Web Bluetooth.</b> مفيش متصفح على iOS بيدعمه حاليًا.<br>الخطوة اللي بعدها: افتح الصفحة من <b>Chrome على موبايل أندرويد</b> (أو Chrome/Edge على كمبيوتر ويندوز).',
+          cls: 'bad'
+        };
+      }
+      if (!isSecure) {
+        return {
+          html: '<b>الصفحة مش مفتوحة على https.</b> Web Bluetooth بيشتغل بس على صفحات آمنة (https أو localhost).<br>الخطوة اللي بعدها: افتح الرابط https اللي بعتهولك.',
+          cls: 'bad'
+        };
+      }
+      return {
+        html: '<b>المتصفح ده مش بيدعم Web Bluetooth.</b> غالبًا المتصفح مش كروم، أو الإصدار قديم.<br>الخطوة اللي بعدها: افتح الصفحة من <b>Chrome حديث على أندرويد</b> (نسخة ٧٩ أو أحدث).',
+        cls: 'bad'
+      };
+    }
+    if (isAndroid && !isChrome) {
+      return {
+        html: '<b>المتصفح مش كروم.</b> على أندرويد Web Bluetooth شغال في Chrome بس (مش في المتصفح الافتراضي ولا في Firefox).<br>الخطوة اللي بعدها: انسخ الرابط وافتحه في <b>Chrome</b>.',
+        cls: 'bad'
+      };
+    }
+    return null;
+  }
+
+  /* ---------- الاتصال ---------- */
+  function describeError(e) {
+    var name = (e && e.name) || '';
+    var m = (e && e.message) || String(e);
+    if (name === 'NotFoundError') {
+      return {
+        html: '<b>مفيش جهاز اتختار.</b> نافذة اختيار الأجهزة اتقفلت من غير اختيار.<br>الخطوة اللي بعدها: دوس «دوّر على الجهاز» تاني، واستنى القايمة تظهر، وبعدين اختار القارئ. لو مش ظاهر خالص: اتأكد إن البلوتوث مفتوح وإن القارئ مش متوصل ببرنامج تاني.',
+        cls: 'bad'
+      };
+    }
+    if (name === 'SecurityError') {
+      return {
+        html: '<b>المتصفح رفض العملية لأسباب أمان.</b> غالبًا الصفحة مش https، أو البلوتوث ممنوع من إعدادات النظام.<br>الخطوة اللي بعدها: افتح الرابط https، واتأكد إن إذن «الأجهزة القريبة» متاح للمتصفح في إعدادات أندرويد.',
+        cls: 'bad'
+      };
+    }
+    if (name === 'NetworkError') {
+      return {
+        html: '<b>الاتصال فشل بعد ما الجهاز اتختار.</b> ده معناه إن الجهاز اتربط لكن الـGATT مش فتح.<br>الخطوة اللي بعدها: ١) اقفل أي برنامج OBD تاني. ٢) شيل القارئ من قايمة البلوتوث المقترنة في إعدادات الموبايل. ٣) دوس زرار القارئ لو فيه. ٤) جرّب تاني. لو فضل يفشل، القارئ ممكن يكون Classic بس مش BLE.',
+        cls: 'bad'
+      };
+    }
+    if (name === 'NotSupportedError' || /not supported/i.test(m)) {
+      return {
+        html: '<b>الجهاز مش بيدعم الخدمة المطلوبة.</b> القارئ ده ممكن يكون بلوتوث كلاسيك (SPP) مش BLE.<br>الخطوة اللي بعدها: جرّب من تطبيق الشركة المصنعة الأول؛ لو شغال هناك بس، يبقى هو كلاسيك و Web Bluetooth مش هينفع معاه من المتصفح.',
+        cls: 'bad'
+      };
+    }
+    return { html: '<b>حصل خطأ:</b> ' + esc(name) + ' — ' + esc(m) + '<br>الخطوة اللي بعدها: جرّب تقفل الصفحة وتفتحها تاني، وتأكد إن البلوتوث شغال.', cls: 'bad' };
+  }
+
+  async function connect() {
+    var prob = supportProblem();
+    if (prob) { setStatus('مش هيشتغل هنا', 'bad'); showMsg(prob.html, prob.cls); return; }
+
+    $('connectBtn').disabled = true;
+    setStatus('بيدوّر على جهاز…', 'busy');
+    showMsg('');
+
+    try {
+      device = await navigator.bluetooth.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: KNOWN_SERVICES
+      });
+
+      log('=== جهاز: ' + device.name + ' — id: ' + device.id, 'ok');
+      $('deviceInfo').innerHTML = '<b>الجهاز:</b> ' + esc(device.name || '(من غير اسم)') + '<br><b>id:</b> ' + esc(device.id);
+
+      device.addEventListener('gattserverdisconnected', function () {
+        setStatus('الجهاز فصل', 'bad');
+        log('!! الجهاز فصل الاتصال', 'err');
+        $('connectBtn').disabled = false;
+        $('connectBtn').textContent = 'دوّر على الجهاز';
+      });
+
+      setStatus('بيتصل…', 'busy');
+      server = await device.gatt.connect();
+      log('=== GATT اتفتح', 'ok');
+
+      var services = await server.getPrimaryServices();
+      log('=== الخدمات (' + services.length + '):');
+      var foundWrite = null, foundNotify = null;
+
+      for (var i = 0; i < services.length; i++) {
+        var s = services[i];
+        log('  خدمة ' + s.uuid);
+        var chars = [];
+        try { chars = await s.getCharacteristics(); } catch (e) { log('    (مش قادر أقرا خصائص الخدمة: ' + e.name + ')', 'err'); }
+        for (var j = 0; j < chars.length; j++) {
+          var c = chars[j], p = c.properties || {};
+          var props = [];
+          if (p.read) props.push('read');
+          if (p.write) props.push('write');
+          if (p.writeWithoutResponse) props.push('writeNoResp');
+          if (p.notify) props.push('notify');
+          if (p.indicate) props.push('indicate');
+          log('    characteristic ' + c.uuid + ' [' + props.join(',') + ']');
+          if (!foundWrite && (p.write || p.writeWithoutResponse)) foundWrite = c;
+          if (!foundNotify && (p.notify || p.indicate)) foundNotify = c;
+        }
+      }
+
+      if (!foundWrite) {
+        setStatus('مفيش قناة كتابة', 'bad');
+        showMsg('<b>الجهاز اتوصل، لكن مفيش characteristic بيقبل كتابة.</b> غالبًا ده مش قارئ ELM، أو بيعلن خدماته بشكل مختلف.<br>الخطوة اللي بعدها: ابعتلي اللوج ده — فيه الخدمات والخصائص اللي الجهاز أعلنها، ومنه نقدر نحدد القناة الصح.', 'bad');
+        $('connectBtn').disabled = false;
+        return;
+      }
+
+      writeChar = foundWrite;
+      notifyChar = foundNotify;
+      log('=== قناة الكتابة: ' + writeChar.uuid, 'ok');
+      log('=== قناة القراءة: ' + (notifyChar ? notifyChar.uuid : 'مفيش notify — هنحاول نقرا بـread'), 'ok');
+
+      if (notifyChar) {
+        notifyChar.addEventListener('characteristicvaluechanged', function (ev) {
+          var v = ev.target.value;
+          var s2 = '';
+          for (var k = 0; k < v.byteLength; k++) s2 += String.fromCharCode(v.getUint8(k));
+          rxBuf += s2;
+          var w = rxWaiters.slice(); rxWaiters = [];
+          w.forEach(function (fn) { fn(rxBuf); });
+        });
+        try {
+          await notifyChar.startNotifications();
+          log('=== notifications اتفتحت', 'ok');
+        } catch (e) {
+          log('!! startNotifications فشل: ' + e.name + ' ' + e.message, 'err');
+        }
+      }
+
+      setStatus('متصل — بيبعت الأوامر', 'busy');
+      $('connectBtn').disabled = false;
+      $('connectBtn').textContent = 'افصل وابدأ من جديد';
+      $('connectBtn').onclick = function () { location.reload(); };
+
+      await handshake();
+      setStatus('خلص', 'ok');
+      showMsg('<b>خلصت المحاولة.</b> شوف اللوج فوق: كل أمر وردّه بالحرف. لو الردود كلها فاضية أو «NO DATA»، ده معناه إن القناة اللي بنكتب عليها مش هي الصح — ابعتلي اللوج.', 'ok');
+
+    } catch (e) {
+      var d = describeError(e);
+      setStatus('فشل', 'bad');
+      showMsg(d.html, d.cls);
+      log('!! ' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e), 'err');
+      $('connectBtn').disabled = false;
+      $('connectBtn').textContent = 'جرّب تاني';
+    }
+  }
+
+  /* ---------- إرسال واستقبال ---------- */
+  function waitForResponse(quietMs, hardMs) {
+    return new Promise(function (resolve) {
+      var done = false, timer = null, hard = null;
+      function finish() {
+        if (done) return;
+        done = true;
+        clearTimeout(timer); clearTimeout(hard);
+        rxWaiters = rxWaiters.filter(function (f) { return f !== poke; });
+        var out = rxBuf; rxBuf = '';
+        resolve(out);
+      }
+      function poke() {
+        clearTimeout(timer);
+        timer = setTimeout(finish, quietMs);
+      }
+      rxWaiters.push(poke);
+      timer = setTimeout(finish, quietMs);
+      hard = setTimeout(finish, hardMs);
+    });
+  }
+
+  async function send(cmd, quietMs, hardMs) {
+    quietMs = quietMs || 600;
+    hardMs = hardMs || 5000;
+    log('> ' + cmd, 'cmd');
+    var payload = new TextEncoder().encode(cmd + '\r');
+    try {
+      if (writeChar.properties.writeWithoutResponse && writeChar.writeValueWithoutResponse) {
+        await writeChar.writeValueWithoutResponse(payload);
+      } else if (writeChar.writeValueWithResponse) {
+        await writeChar.writeValueWithResponse(payload);
+      } else {
+        await writeChar.writeValue(payload);
+      }
+    } catch (e) {
+      log('!! الكتابة فشلت على ' + cmd + ': ' + e.name + ' ' + e.message, 'err');
+      return '';
+    }
+    var raw = await waitForResponse(quietMs, hardMs);
+    if (raw === '') log('  (مفيش رد خلال ' + Math.round(hardMs / 1000) + ' ثانية)', 'err');
+    else logRaw('  رد', raw);
+    return raw;
+  }
+
+  async function handshake() {
+    var steps = [
+      { cmd: 'ATZ', quiet: 1200, hard: 6000, note: 'إعادة تشغيل القارئ' },
+      { cmd: 'ATE0', quiet: 500, hard: 3000, note: 'إلغاء صدى الأوامر' },
+      { cmd: 'ATSP0', quiet: 500, hard: 3000, note: 'اختيار البروتوكول تلقائي' },
+      { cmd: '0100', quiet: 900, hard: 6000, note: 'PID المدعومة' },
+      { cmd: '010C', quiet: 700, hard: 4000, note: 'لفّات الموتور (RPM)' },
+      { cmd: '03', quiet: 800, hard: 5000, note: 'أكواد الأعطال المخزّنة' },
+      { cmd: '0600', quiet: 900, hard: 6000, note: 'نتايج اختبارات Mode 06' }
+    ];
+    for (var i = 0; i < steps.length; i++) {
+      log('--- ' + steps[i].note, 'ok');
+      await send(steps[i].cmd, steps[i].quiet, steps[i].hard);
+      await new Promise(function (r) { setTimeout(r, 150); });
+    }
+  }
+
+  /* ---------- ربط ---------- */
+  function init() {
+    var prob = supportProblem();
+    if (prob) {
+      setStatus('مش مدعوم في المتصفح ده', 'bad');
+      showMsg(prob.html, prob.cls);
+      $('connectBtn').disabled = true;
+      log('المتصفح: ' + navigator.userAgent, 'err');
+      log('Web Bluetooth: ' + (('bluetooth' in navigator) ? 'موجود' : 'مش موجود'), 'err');
+      return;
+    }
+    $('connectBtn').addEventListener('click', connect);
+  }
+
+  $('clearBtn').addEventListener('click', function () { $('log').textContent = ''; });
+  $('copyBtn').addEventListener('click', function () {
+    var text = $('log').textContent;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { setStatus('اللوج اتنسخ', 'ok'); },
+        function () { setStatus('مش قادر أنسخ — اختار النص بإيدك', 'bad'); });
+    } else {
+      setStatus('مش قادر أنسخ — اختار النص بإيدك', 'bad');
+    }
+  });
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
+</script>
+</body>
+</html>
