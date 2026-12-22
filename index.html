@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#0e1116">
+<meta name="description" content="نبض العربية — سجّل صوت الموتور واعرف إشارة الطرقعة، وسجّل التصنيف الصح. نسخة تجريبية.">
+<title>نبض العربية</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">نبض <b>العربية</b></div>
+  <div class="sub">إشارة صوت من الموتور + إشارة OBD · نسخة تجريبية</div>
+</header>
+
+<main>
+
+  <!-- ١) التسجيل -->
+  <section class="card rec">
+    <button id="recBtn" class="rec-btn" aria-label="ابدأ التسجيل">
+      <span class="dot"></span>
+      <span id="recBtnLabel">ابدأ التسجيل</span>
+    </button>
+    <div class="rec-meta">
+      <span id="recTime" class="time">00:00</span>
+      <span id="recState" class="state">جاهز</span>
+    </div>
+    <div class="level"><div id="levelBar"></div></div>
+    <p class="hint" id="hint">افتح الكبوت أو قرّب الموبايل من الموتور، واقف ثابت ١٠ ثواني على الأقل. اقفل الكاسيت والتكييف لو ينفع.</p>
+  </section>
+
+  <!-- ٢) تحميل الموديل -->
+  <section class="card hidden" id="loadCard">
+    <div class="row between">
+      <span class="small">بنجهّز الموديل على الموبايل (مرة واحدة، ١١ ميجا)</span>
+      <span class="small mono" id="loadPct">0%</span>
+    </div>
+    <div class="bar slim"><div id="loadBar" style="width:0%"></div></div>
+  </section>
+
+  <!-- ٣) النتيجة -->
+  <section class="card hidden" id="resultCard">
+    <div class="res-top">
+      <div>
+        <div class="kicker">إشارة الصوت — احتمال طرقعة</div>
+        <div class="prob"><span id="probNum">—</span><span class="pctsign">%</span></div>
+      </div>
+      <div class="verdict" id="verdict">—</div>
+    </div>
+    <div class="bar"><div id="probBar"></div></div>
+    <p class="plain" id="plainLine"></p>
+    <div class="small muted" id="durLine"></div>
+
+    <div class="seg-head">
+      <span>كل ٥ ثواني لوحده</span>
+      <span class="small muted" id="segNote"></span>
+    </div>
+    <div id="segList" class="segs"></div>
+
+    <div class="banner" id="honesty">
+      <b>اقرا ده الأول:</b> الموديل ده أساس منشور من طرف تالت، <b>مش بتاعنا</b> ومتدرّب على عربيات مش مصرية.
+      بيعلّم «طرقعة» على حوالي <b>نص الموتورات السليمة</b> كمان. يعني الرقم اللي فوق <b>إشارة خشونة صوت، مش تشخيص</b> ولا حكم على العربية.
+    </div>
+
+    <div class="actions">
+      <button class="btn ghost" id="retakeBtn">سجّل تاني</button>
+    </div>
+  </section>
+
+  <!-- ٤) OBD -->
+  <section class="card" id="obdCard">
+    <details id="obdDetails">
+      <summary>
+        <span>إشارة OBD (لو عندك قارئ)</span>
+        <span class="small muted">اختياري — لو مش موصول سيبها فاضية</span>
+      </summary>
+      <div class="obd-body">
+        <label class="field">
+          <span>أكواد الأعطال (DTC)</span>
+          <input id="dtcInput" type="text" inputmode="latin" placeholder="P0301, P0171" autocomplete="off" spellcheck="false">
+          <span class="small muted">اكتبها زي ما القارئ عرضها، بفاصلة بينهم.</span>
+        </label>
+        <div class="grid2">
+          <label class="field">
+            <span>RPM</span>
+            <input id="rpmInput" type="number" inputmode="numeric" placeholder="800" min="0" max="9000">
+          </label>
+          <label class="field">
+            <span>حرارة المية °م</span>
+            <input id="coolInput" type="number" inputmode="numeric" placeholder="88" min="-20" max="150">
+          </label>
+        </div>
+        <div class="field">
+          <span>عدّاد misfire لكل سلندر (Mode 06)</span>
+          <div class="grid4" id="misGrid">
+            <label><span>سلندر ١</span><input data-cyl="1" type="number" inputmode="numeric" min="0" placeholder="0"></label>
+            <label><span>سلندر ٢</span><input data-cyl="2" type="number" inputmode="numeric" min="0" placeholder="0"></label>
+            <label><span>سلندر ٣</span><input data-cyl="3" type="number" inputmode="numeric" min="0" placeholder="0"></label>
+            <label><span>سلندر ٤</span><input data-cyl="4" type="number" inputmode="numeric" min="0" placeholder="0"></label>
+          </div>
+        </div>
+        <button class="btn" id="obdApply">حدّث الاحتمالات</button>
+      </div>
+    </details>
+  </section>
+
+  <!-- ٥) الاحتمالات -->
+  <section class="card hidden" id="possCard">
+    <div class="kicker">احتمالات مرتّبة</div>
+    <p class="small muted">ترجيح احتمالات من الإشارات اللي فوق — <b>مش تشخيص</b>. مفيش موديل بيتعرّف على الجزء؛ دي أوزان مكتوبة في الكود وممكن تتناقش. <b>الدرجة</b> = مجموع أوزان الإشارات اللي رفعت الاحتمال (٠–١٠٠)، مش احتمال مئوي.</p>
+    <div id="possList"></div>
+  </section>
+
+  <!-- ٦) الحفظ -->
+  <section class="card hidden" id="saveCard">
+    <div class="kicker">صنّف التسجيل واحفظه</div>
+    <p class="small muted">التصنيف اللي انت بتختاره هو اللي هيتدرّب عليه موديلنا بعدين. اختار اللي انت متأكد منه.</p>
+    <div class="labels" id="labelBtns">
+      <button class="lab" data-label="سليمة">سليمة</button>
+      <button class="lab" data-label="طرقعة">طرقعة</button>
+      <button class="lab" data-label="مش متأكد">مش متأكد</button>
+    </div>
+    <label class="field">
+      <span>ملاحظة (اختياري)</span>
+      <input id="noteInput" type="text" placeholder="مثال: هونداي ٢٠١٤، ١٣٠ ألف، طرقعة عند التسارع" maxlength="200">
+    </label>
+    <button class="btn primary" id="saveBtn" disabled>احفظ التسجيل</button>
+    <div class="saved-note hidden" id="savedNote"></div>
+  </section>
+
+  <!-- ٧) المكتبة -->
+  <section class="card" id="libCard">
+    <div class="row between">
+      <div class="kicker">تسجيلاتي على الجهاز</div>
+      <span class="small muted" id="libCount">٠</span>
+    </div>
+    <div class="actions tight">
+      <button class="btn ghost sm" id="expJson">تصدير JSON</button>
+      <button class="btn ghost sm" id="expCsv">تصدير CSV</button>
+    </div>
+    <div id="libList" class="lib"></div>
+    <p class="small muted">كل حاجة متخزّنة على الموبايل بس. مفيش سيرفر ومفيش حساب ومفيش تتبّع.</p>
+  </section>
+
+  <footer class="foot">
+    <div>نبض العربية · نسخة تجريبية · الموديل: <span class="mono" dir="ltr">knock_resnet18_int8</span> (رخصة MIT، طرف تالت)</div>
+    <div><a href="selftest.html">فحص التطابق مع المرجع</a></div>
+  </footer>
+
+</main>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="prep.js?v=2"></script>
+<script src="wav.js"></script>
+<script src="rules.js"></script>
+<script src="db.js"></script>
+<script src="ort.wasm.min.js"></script>
+<script src="app.js?v=3"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+/*.wasm
+  Cache-Control: public, max-age=31536000, immutable
+/knock_resnet18_int8.onnx
+  Cache-Control: public, max-age=31536000, immutable
+/*.wav
+  Cache-Control: public, max-age=604800

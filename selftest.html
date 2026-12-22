@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>نبض العربية — فحص التطابق</title>
+<link rel="stylesheet" href="app.css">
+<style>
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+  .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 7px 4px; text-align: right; }
+  .tbl th { color: var(--muted); font-weight: 600; }
+  .ok { color: #6ee7a0; font-weight: 700; }
+  .bad { color: #ff8b8b; font-weight: 700; }
+  .num { font-variant-numeric: tabular-nums; font-family: ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">فحص التطابق</div>
+  <div class="sub">نفس ملفات الـWAV عبر المعالجة في المتصفح مقابل مرجع Python</div>
+</header>
+<main>
+  <section class="card">
+    <p class="small muted">بيفتح ملفات <span class="mono">samples/</span>، بيشغّل نفس خطوات <span class="mono">nabd_prep.py</span> هنا في المتصفح (JS)، وبعدين الموديل نفسه بـonnxruntime-web. الأرقام اللي على الشمال هي مرجع Python (<span class="mono">run_infer.py</span>).</p>
+    <div id="status" class="small">بيبدأ…</div>
+    <div id="tableWrap"></div>
+    <div id="segWrap"></div>
+    <p class="small muted" style="margin-top:14px">الفرق المسموح: أقل من ٠.٠١ في الاحتمال. أي فرق أكبر معناه إن المعالجة في JS مختلفة عن Python.</p>
+  </section>
+  <p class="small"><a href="index.html" style="color:#8b9bb4">← رجوع للتطبيق</a></p>
+</main>
+<script src="prep.js"></script>
+<script src="wav.js"></script>
+<script src="ort.wasm.min.js"></script>
+<script>
+(async function () {
+  const $ = (id) => document.getElementById(id);
+  const SEG = 5 * 16000, MIN = 1.5 * 16000;
+  const TOL = 0.01;
+  const out = { ok: false, rows: [], maxDiff: 0 };
+  window.__NABD_SELFTEST__ = out;
+
+  function setStatus(t) { $('status').textContent = t; }
+
+  async function infer(x) {
+    const img = NabdPrep.melImage(x);
+    const t = new ort.Tensor('float32', img, [1, 3, 224, 224]);
+    const r = await window.__sess.run({ input: t });
+    const lo = r.logits.data;
+    const m = Math.max(lo[0], lo[1]);
+    const e0 = Math.exp(lo[0] - m), e1 = Math.exp(lo[1] - m);
+    return e1 / (e0 + e1);
+  }
+
+  try {
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.wasmPaths = './';
+    setStatus('بيحمّل الموديل…');
+    window.__sess = await ort.InferenceSession.create('./knock_resnet18_int8.onnx', { executionProviders: ['wasm'] });
+
+    const ref = await (await fetch('reference.json')).json();
+    const names = Object.keys(ref);
+    const rows = [];
+    const segRows = [];
+
+    for (const name of names) {
+      setStatus('بيحلّل ' + name + '…');
+      const buf = await (await fetch('./' + name + '.wav')).arrayBuffer();
+      const w = NabdWav.decode(buf);
+      const x = w.samples;
+      const p = await infer(x);
+
+      // نفس تقسيم التطبيق: نوافذ ٥ ثواني، وآخر جزء أقل من ١.٥ ثانية بيتشال
+      let bounds;
+      if (x.length <= SEG) bounds = [[0, x.length]];
+      else { bounds = []; for (let s = 0; s < x.length; s += SEG) { const e = Math.min(s + SEG, x.length); if (e - s < MIN) continue; bounds.push([s, e]); } }
+      const segs = [];
+      for (const [s, e] of bounds) segs.push(+ (await infer(x.subarray(s, e))).toFixed(4));
+
+      const d = Math.abs(p - ref[name].prob);
+      if (d > out.maxDiff) out.maxDiff = d;
+      rows.push({ name, py: ref[name].prob, js: +p.toFixed(4), diff: +d.toFixed(4), n: x.length, sr: w.sampleRate, pass: d < TOL });
+      segRows.push({ name, py: ref[name].segments.map(s => s.prob), js: segs });
+    }
+
+    out.rows = rows;
+    out.segments = segRows;
+    out.ok = rows.every(r => r.pass);
+
+    // الجدول
+    let html = '<table class="tbl"><thead><tr><th>الملف</th><th>Python</th><th>المتصفح</th><th>الفرق</th><th></th></tr></thead><tbody>';
+    for (const r of rows) {
+      html += '<tr><td class="num">' + r.name + '</td><td class="num">' + r.py.toFixed(4) + '</td><td class="num">' + r.js.toFixed(4) +
+        '</td><td class="num">' + r.diff.toFixed(4) + '</td><td class="' + (r.pass ? 'ok' : 'bad') + '">' + (r.pass ? 'مطابق' : 'مختلف') + '</td></tr>';
+    }
+    html += '</tbody></table>';
+    $('tableWrap').innerHTML = html;
+
+    let segHtml = '<table class="tbl"><thead><tr><th>الملف</th><th>أجزاء Python</th><th>أجزاء المتصفح</th></tr></thead><tbody>';
+    for (const s of segRows) {
+      segHtml += '<tr><td class="num">' + s.name + '</td><td class="num">' + s.py.join(' · ') + '</td><td class="num">' + s.js.join(' · ') + '</td></tr>';
+    }
+    segHtml += '</tbody></table>';
+    $('segWrap').innerHTML = '<div class="kicker" style="margin-top:14px">التقسيم لكل ٥ ثواني</div>' + segHtml;
+
+    setStatus((out.ok ? '✓ التطابق تمام' : '✗ في فرق') + ' — أكبر فرق ' + out.maxDiff.toFixed(4) + ' · ' +
+      (window.__sess ? 'onnxruntime-web WASM' : '') + ' · ' + navigator.userAgent.slice(0, 60));
+  } catch (e) {
+    out.error = String(e && e.message || e);
+    setStatus('فشل: ' + out.error);
+  }
+})();
+</script>
+</body>
+</html>

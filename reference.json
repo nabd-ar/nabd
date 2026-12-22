@@ -1,0 +1,48 @@
+{
+ "healthy_1": {
+  "n": 102059,
+  "duration_s": 6.38,
+  "prob": 0.4056,
+  "segments": [
+   {
+    "start": 0.0,
+    "dur": 5.0,
+    "prob": 0.48
+   }
+  ]
+ },
+ "knock_1": {
+  "n": 160000,
+  "duration_s": 10.0,
+  "prob": 0.9802,
+  "segments": [
+   {
+    "start": 0.0,
+    "dur": 5.0,
+    "prob": 0.9291
+   },
+   {
+    "start": 5.0,
+    "dur": 5.0,
+    "prob": 0.9648
+   }
+  ]
+ },
+ "misfire_1": {
+  "n": 104107,
+  "duration_s": 6.51,
+  "prob": 0.8925,
+  "segments": [
+   {
+    "start": 0.0,
+    "dur": 5.0,
+    "prob": 0.705
+   },
+   {
+    "start": 5.0,
+    "dur": 1.51,
+    "prob": 0.5536
+   }
+  ]
+ }
+}
