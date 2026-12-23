@@ -43,6 +43,10 @@
   pre.log .err { color:#ff9a9a; }
   pre.log .ok { color:#7ee2a8; }
   pre.log .info { color:#8fb8e8; }
+  .dtc { margin-top:10px; padding:10px 12px; border-radius:12px; background:#101722; border:1px solid var(--line); font-size:13px; }
+  .dtc .code { display:inline-block; font-family:ui-monospace,Menlo,monospace; direction:ltr; background:#1c2635; border:1px solid #2c3a4f; border-radius:7px; padding:3px 8px; margin:3px 4px 3px 0; }
+  .dtc .none { color:#6ee7a0; }
+  .dtc .bad { color:#ff9a9a; }
   .kicker { font-size:13px; color:var(--muted); font-weight:600; margin-bottom:6px; }
   .small { font-size:12.5px; color:var(--muted); }
   ul.tips { margin:8px 0 0; padding-inline-start:18px; font-size:12.5px; color:var(--muted); }
@@ -79,13 +83,27 @@
 
     <button id="connectBtn" class="btn" style="margin-top:12px">دوّر على الجهاز</button>
     <div class="row">
-      <button id="scanBtn" class="btn sm alt" disabled>جرّب كل الاحتمالات</button>
+      <button id="dtcBtn" class="btn sm alt" disabled>اقرأ أكواد الأعطال</button>
+      <button id="scanBtn" class="btn sm" disabled>جرّب القراءة الحية</button>
     </div>
     <div class="row">
       <button id="clearBtn" class="btn sm">امسح اللوج</button>
       <button id="copyBtn" class="btn sm">انسخ اللوج</button>
     </div>
+    <div id="dtcBox" class="dtc" style="display:none"></div>
     <div id="msg"></div>
+  </section>
+
+  <section class="card">
+    <div class="kicker">سجّل فيديو للتابلوه — ده اللابل الحقيقي</div>
+    <p class="small" style="margin:0 0 10px">القراءة الحية مش متاحة من القارئ ده على العربية دي. الأرضية الحقيقية هي <b>عدّاد اللفات في التابلوه + صوت الموتور في نفس اللحظة</b>، والفيديو بيجمعهم. بيتخزن على الموبايل بس، ومش بيتبعت لأي مكان.</p>
+    <button id="vidBtn" class="btn alt">ابدأ تسجيل فيديو</button>
+    <video id="vidPreview" playsinline muted style="width:100%;border-radius:12px;margin-top:10px;display:none;background:#000"></video>
+    <div id="vidActions" class="row" style="display:none">
+      <button id="vidDl" class="btn sm">تنزيل الفيديو</button>
+      <button id="vidReset" class="btn sm">مسح</button>
+    </div>
+    <div id="vidMsg" class="small" style="margin-top:8px"></div>
   </section>
 
   <section class="card" id="scanCard" style="display:none">
@@ -238,6 +256,41 @@
     var b = hexBytes(raw);
     for (var i = 0; i + 1 < b.length; i++) { if (b[i] === 0x43) return b[i + 1]; }
     return null;
+  }
+
+  /* ---------- أكواد الأعطال ---------- */
+  function parseDtcs(raw) {
+    var b = hexBytes(raw);
+    var idx = -1;
+    for (var i = 0; i + 1 < b.length; i++) { if (b[i] === 0x43) { idx = i; break; } }
+    if (idx < 0) return null;
+    var count = b[idx + 1];
+    var codes = [];
+    var p = idx + 2;
+    for (var k = 0; k < count && p + 1 < b.length; k++) {
+      var a = b[p], c = b[p + 1];
+      p += 2;
+      if (a === 0 && c === 0) continue;
+      var letter = ['P', 'C', 'B', 'U'][(a >> 6) & 3];
+      var d1 = (a >> 4) & 3;
+      var d2 = (a & 0xF).toString(16).toUpperCase();
+      var d3 = ((c >> 4) & 0xF).toString(16).toUpperCase();
+      var d4 = (c & 0xF).toString(16).toUpperCase();
+      codes.push(letter + d1 + d2 + d3 + d4);
+    }
+    return { count: count, codes: codes };
+  }
+
+  function renderDtcs(box, title, res) {
+    var html = '<div><b>' + esc(title) + ':</b> ';
+    if (!res) { html += '<span class="bad">مفيش رد على الأمر ده</span>'; }
+    else if (res.count === 0) { html += '<span class="none">مفيش أكواد مخزّنة</span>'; }
+    else {
+      html += '<span class="bad">' + res.count + ' كود</span><br>';
+      res.codes.forEach(function (c) { html += '<span class="code">' + esc(c) + '</span>'; });
+    }
+    html += '</div>';
+    box.insertAdjacentHTML('beforeend', html);
   }
 
   function parseVoltage(raw) {
@@ -402,6 +455,21 @@
     return v;
   }
 
+  async function readDtc() {
+    setStatus('بيقرا أكواد الأعطال…', 'busy');
+    var box = $('dtcBox');
+    box.innerHTML = '';
+    box.style.display = 'block';
+    await send('ATD', 250, 2500);
+    await send('ATE0', 250, 2500);
+    await send('ATSP0', 250, 2500);
+    var stored = await send('03', 1200, 6000);
+    renderDtcs(box, 'أكواد مخزّنة (03)', parseDtcs(stored));
+    var pending = await send('07', 1200, 6000);
+    renderDtcs(box, 'أكواد معلّقة (07)', parseDtcs(pending));
+    setStatus('الأكواد اتقرت', 'ok');
+  }
+
   async function applyStrategy(st) {
     log('=== احتمال: ' + st.label, 'info');
     await send('ATD', 250, 2500);   // إرجاع كل الإعدادات للأصل: بيشيل أي هيدر أو فلتر قديم
@@ -437,7 +505,21 @@
     log('--- جهد البطارية', 'ok');
     await readVoltage();
 
-    setStatus('بيجرّب الاحتمالات…', 'busy');
+    log('--- أكواد الأعطال', 'ok');
+    await readDtc();
+
+    $('dtcBtn').disabled = false;
+    $('dtcBtn').onclick = function () { readDtc(); };
+    $('scanBtn').disabled = false;
+    $('scanBtn').onclick = function () { runLive(); };
+
+    setStatus('متصل — الأكواد اتقرت', 'ok');
+    showMsg('<b>القارئ متصل.</b> اقرا الأكواد فوق. لو محتاج بيانات حية (لفات/حرارة)، دوس «جرّب القراءة الحية» — بس على العربية دي غالبًا مش هتشتغل، والسبب مكتوب بعد المحاولة.', 'ok');
+  }
+
+  async function runLive() {
+    setStatus('بيجرّب القراءة الحية…', 'busy');
+    showMsg('');
     var rows = [];
     var winner = null;
 
@@ -511,11 +593,10 @@
       setProto('مفيش');
       setAddr('مفيش');
       var anyAnswer = rows.some(function (r) { return r.res === 'رد بدون لفات'; });
-      showMsg('<b>جرّبت ' + rows.length + ' طريقة وكلها فشلت.</b> ' +
-        (anyAnswer
-          ? 'في وحدة بترد بس من غير لفات الموتور — يعني القارئ بيكلم وحدة تانية (زي BSI) مش وحدة الموتور.'
-          : 'القارئ بيرجع <b>CAN ERROR</b> على كل البروتوكولات، أو مفيش رد خالص.') +
-        '<br>الخطوة اللي بعدها: ابعتلي اللوج + الجهد اللي فوق. لو الجهد واطي، ده أول حاجة تتظبط.', 'bad');
+      showMsg('<b>القارئ ده مش بيوصّل بيانات حية على العربية دي — بيوصّل أكواد الأعطال بس.</b><br>' +
+        'جرّبت ' + rows.length + ' طريقة (بروتوكولات وعناوين مختلفة) ومفيش وحدة ردّت بلفات الموتور. ' +
+        (anyAnswer ? 'الوحدة اللي بترد بتسمع على العنوان الوظيفي وبتدعم عدد محدود من الـPIDs، ومش بترد على عنوان فيزيائي.' : '') +
+        '<br><b>الأرضية الحقيقية من عدّاد اللفات في التابلوه</b> — سجّل فيديو للتابلوه بالصوت من الكارت اللي تحت، وده اللابل اللي موديلنا هيتعلم منه.', 'bad');
     }
     $('scanBtn').disabled = false;
     $('scanBtn').onclick = function () { deepScan(); };
@@ -569,8 +650,119 @@
     $('scanCard').style.display = 'block';
   }
 
+  /* ---------- تسجيل فيديو التابلوه ---------- */
+  var vrec = { stream: null, rec: null, chunks: [], blob: null, t0: 0, timer: null, active: false };
+
+  function vidMsg(html, cls) {
+    var el = $('vidMsg');
+    el.innerHTML = html || '';
+    el.className = 'small' + (cls === 'bad' ? ' bad' : '');
+  }
+
+  function stopTracks() {
+    if (vrec.stream) { vrec.stream.getTracks().forEach(function (t) { t.stop(); }); vrec.stream = null; }
+    if (vrec.timer) { clearInterval(vrec.timer); vrec.timer = null; }
+  }
+
+  async function startVideo() {
+    if (vrec.active) { stopVideo(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      vidMsg('<b>المتصفح مش بيدعم الكاميرا.</b> افتح الصفحة من Chrome على أندرويد.', 'bad');
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      vidMsg('<b>المتصفح مش بيدعم تسجيل الفيديو (MediaRecorder).</b> حدّث Chrome.', 'bad');
+      return;
+    }
+    $('vidBtn').disabled = true;
+    vidMsg('بيفتح الكاميرا…');
+    try {
+      vrec.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: true
+      });
+    } catch (e) {
+      $('vidBtn').disabled = false;
+      var name = (e && e.name) || '';
+      var why = name === 'NotAllowedError' ? 'الكاميرا أو المايك مرفوضين — اسمح للموقع بيهم من إعدادات المتصفح.'
+        : name === 'NotFoundError' ? 'مفيش كاميرا أو مايك في الجهاز.'
+        : 'مش قادر أفتح الكاميرا: ' + (e && e.message ? e.message : e);
+      vidMsg('<b>مش قادر أسجّل.</b> ' + esc(why), 'bad');
+      return;
+    }
+
+    var types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+    var mime = '';
+    for (var i = 0; i < types.length; i++) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(types[i])) { mime = types[i]; break; }
+    }
+
+    vrec.chunks = [];
+    vrec.rec = mime ? new MediaRecorder(vrec.stream, { mimeType: mime }) : new MediaRecorder(vrec.stream);
+    vrec.rec.ondataavailable = function (e) { if (e.data && e.data.size) vrec.chunks.push(e.data); };
+    vrec.rec.onstop = function () {
+      vrec.blob = new Blob(vrec.chunks, { type: vrec.rec.mimeType || 'video/webm' });
+      var url = URL.createObjectURL(vrec.blob);
+      var pv = $('vidPreview');
+      pv.srcObject = null;
+      pv.src = url;
+      pv.controls = true;
+      pv.muted = false;
+      pv.style.display = 'block';
+      $('vidActions').style.display = 'flex';
+      vidMsg('خلص التسجيل — <b>' + (Math.round(vrec.blob.size / 104857.6) / 10) + ' ميجا</b>. نزّله على الموبايل واحفظه مع التصنيف.');
+      stopTracks();
+    };
+
+    var pv2 = $('vidPreview');
+    pv2.srcObject = vrec.stream;
+    pv2.muted = true;
+    pv2.controls = false;
+    pv2.style.display = 'block';
+    try { await pv2.play(); } catch (e) { }
+
+    vrec.rec.start(1000);
+    vrec.active = true;
+    vrec.t0 = Date.now();
+    $('vidBtn').disabled = false;
+    $('vidBtn').textContent = 'إيقاف التسجيل (00:00)';
+    $('vidActions').style.display = 'none';
+    vrec.timer = setInterval(function () {
+      var sec = Math.floor((Date.now() - vrec.t0) / 1000);
+      $('vidBtn').textContent = 'إيقاف التسجيل (' + (sec < 10 ? '0' : '') + sec + ')';
+    }, 500);
+    vidMsg('بيسجّل… قرّب الموبايل من التابلوه وخلّي صوت الموتور يبان.');
+  }
+
+  function stopVideo() {
+    if (vrec.rec && vrec.rec.state !== 'inactive') { try { vrec.rec.stop(); } catch (e) { } }
+    vrec.active = false;
+    $('vidBtn').textContent = 'ابدأ تسجيل فيديو';
+  }
+
+  function wireVideo() {
+    $('vidBtn').addEventListener('click', startVideo);
+    $('vidDl').addEventListener('click', function () {
+      if (!vrec.blob) return;
+      var url = URL.createObjectURL(vrec.blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'nabd-dash-' + Date.now() + '.webm';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    });
+    $('vidReset').addEventListener('click', function () {
+      vrec.blob = null;
+      $('vidPreview').style.display = 'none';
+      $('vidPreview').removeAttribute('src');
+      $('vidActions').style.display = 'none';
+      vidMsg('');
+    });
+  }
+
   /* ---------- ربط ---------- */
   function init() {
+    wireVideo();
     var prob = supportProblem();
     if (prob) {
       setStatus('مش مدعوم في المتصفح ده', 'bad');
