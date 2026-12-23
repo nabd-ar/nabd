@@ -17,8 +17,9 @@
   main { padding:12px 12px 40px; max-width:560px; margin:0 auto; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; margin-bottom:12px; }
   .btn { width:100%; min-height:56px; border:0; border-radius:14px; background:linear-gradient(180deg,#ffc247,#f59e0b); color:#201400; font-family:inherit; font-size:18px; font-weight:800; cursor:pointer; }
-  .btn:disabled { filter:grayscale(.5) brightness(.8); }
-  .btn.sm { min-height:40px; font-size:14px; background:var(--card2); color:var(--txt); border:1px solid var(--line); font-weight:700; }
+  .btn:disabled { filter:grayscale(.6) brightness(.75); }
+  .btn.sm { min-height:44px; font-size:14px; background:var(--card2); color:var(--txt); border:1px solid var(--line); font-weight:700; }
+  .btn.alt { background:linear-gradient(180deg,#7cc4ff,#3b82f6); color:#06121f; }
   .row { display:flex; gap:8px; margin-top:8px; }
   .pill { display:inline-block; font-size:12.5px; font-weight:700; padding:4px 10px; border-radius:999px; background:#1b2230; color:#9fb0c9; border:1px solid var(--line); }
   .pill.ok { background:#10251a; color:#6ee7a0; border-color:#1d4030; }
@@ -31,16 +32,24 @@
   .msg.ok { background:#0f2118; border-color:#1d4030; color:#b8f0c6; }
   .kv { font-size:13px; color:var(--muted); margin-top:6px; word-break:break-all; }
   .kv b { color:var(--txt); font-weight:600; }
-  pre.log { background:#080b10; border:1px solid var(--line); border-radius:12px; padding:10px; margin:10px 0 0; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; line-height:1.5; direction:ltr; text-align:left; white-space:pre-wrap; word-break:break-all; max-height:52vh; overflow:auto; color:#cfe0f5; }
+  .found { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .found div { background:#101722; border:1px solid var(--line); border-radius:10px; padding:8px 10px; }
+  .found span { display:block; font-size:11.5px; color:var(--muted); }
+  .found strong { display:block; font-size:15px; font-variant-numeric:tabular-nums; direction:ltr; text-align:right; }
+  pre.log { background:#080b10; border:1px solid var(--line); border-radius:12px; padding:10px; margin:10px 0 0; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; line-height:1.5; direction:ltr; text-align:left; white-space:pre-wrap; word-break:break-all; max-height:50vh; overflow:auto; color:#cfe0f5; }
   pre.log .cmd { color:#ffcf7a; }
   pre.log .err { color:#ff9a9a; }
   pre.log .ok { color:#7ee2a8; }
+  pre.log .info { color:#8fb8e8; }
   .kicker { font-size:13px; color:var(--muted); font-weight:600; margin-bottom:6px; }
   .small { font-size:12.5px; color:var(--muted); }
   ul.tips { margin:8px 0 0; padding-inline-start:18px; font-size:12.5px; color:var(--muted); }
   ul.tips li { margin-bottom:3px; }
   .foot { text-align:center; font-size:11.5px; color:#5c6c85; padding:14px 0 6px; }
   .foot a { color:#5c6c85; }
+  table.scan { width:100%; border-collapse:collapse; font-size:12px; margin-top:8px; direction:ltr; }
+  table.scan th, table.scan td { border-bottom:1px solid var(--line); padding:5px 4px; text-align:left; font-family:ui-monospace,Menlo,monospace; }
+  table.scan th { color:var(--muted); font-weight:600; }
 </style>
 </head>
 <body>
@@ -56,12 +65,26 @@
     <div class="kicker">الحالة</div>
     <span id="status" class="pill">لسه مبدأتش</span>
     <div id="deviceInfo" class="kv"></div>
+
+    <div class="found">
+      <div><span>البروتوكول</span><strong id="outProto">—</strong></div>
+      <div><span>هيدر وحدة الموتور</span><strong id="outHeader">—</strong></div>
+    </div>
+
     <button id="connectBtn" class="btn" style="margin-top:12px">دوّر على الجهاز</button>
+    <div class="row">
+      <button id="scanBtn" class="btn sm alt" disabled>قراءة كل الوحدات</button>
+    </div>
     <div class="row">
       <button id="clearBtn" class="btn sm">امسح اللوج</button>
       <button id="copyBtn" class="btn sm">انسخ اللوج</button>
     </div>
     <div id="msg"></div>
+  </section>
+
+  <section class="card" id="scanCard" style="display:none">
+    <div class="kicker">الوحدات اللي ردّت</div>
+    <div id="scanBody" class="small">—</div>
   </section>
 
   <section class="card">
@@ -90,14 +113,27 @@
 
   var KNOWN_SERVICES = [
     0xFFE0, 0xFFF0, 0xFFE5, 0xFFF1, 0x18F0, 0xFFE1,
-    '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART
+    '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
     '0000fff0-0000-1000-8000-00805f9b34fb',
     '0000ffe0-0000-1000-8000-00805f9b34fb'
+  ];
+
+  // هيدرز وحدات الموتور على CAN 11-bit (طلب 7E0..7E7 / رد 7E8..7EF)
+  var ECU_HEADERS = [
+    { req: '7E0', res: '7E8', label: 'موتور' },
+    { req: '7E1', res: '7E9', label: 'ناقل/جيربوكس' },
+    { req: '7E2', res: '7EA', label: 'وحدة 7E2' },
+    { req: '7E3', res: '7EB', label: 'ABS/فرامل' },
+    { req: '7E4', res: '7EC', label: 'وحدة 7E4' },
+    { req: '7E5', res: '7ED', label: 'وحدة 7E5' },
+    { req: '7E6', res: '7EE', label: 'وحدة 7E6' },
+    { req: '7E7', res: '7EF', label: 'وحدة 7E7' }
   ];
 
   var $ = function (id) { return document.getElementById(id); };
   var device = null, server = null, writeChar = null, notifyChar = null;
   var rxBuf = '', rxWaiters = [];
+  var protocol = '', workingHeader = '';
 
   function setStatus(text, cls) {
     var el = $('status');
@@ -107,9 +143,9 @@
 
   function showMsg(html, cls) {
     var el = $('msg');
-    el.innerHTML = html ? html : '';
+    el.innerHTML = html || '';
     el.className = 'msg' + (cls ? ' ' + cls : '');
-    if (!html) el.style.display = 'none'; else el.style.display = 'block';
+    el.style.display = html ? 'block' : 'none';
   }
 
   function esc(s) {
@@ -127,7 +163,6 @@
   }
 
   function logRaw(label, raw) {
-    // بنعرض الرد بالحرف، مع تعليم \r و\n عشان يبانوا
     var shown = String(raw).replace(/\r/g, '⏎').replace(/\n/g, '⏎\n');
     log(label + ' → ' + shown);
   }
@@ -137,7 +172,7 @@
     var ua = navigator.userAgent || '';
     var isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document);
     var isAndroid = /Android/i.test(ua);
-    var isChrome = /Chrome\//.test(ua) && !/EdgA?\//.test(ua) === false ? true : /Chrome\//.test(ua);
+    var isChrome = /Chrome\//.test(ua) || /CriOS\//.test(ua);
     var isSecure = (typeof isSecureContext === 'undefined') ? (location.protocol === 'https:') : isSecureContext;
 
     if (!('bluetooth' in navigator)) {
@@ -167,37 +202,86 @@
     return null;
   }
 
-  /* ---------- الاتصال ---------- */
   function describeError(e) {
     var name = (e && e.name) || '';
     var m = (e && e.message) || String(e);
     if (name === 'NotFoundError') {
-      return {
-        html: '<b>مفيش جهاز اتختار.</b> نافذة اختيار الأجهزة اتقفلت من غير اختيار.<br>الخطوة اللي بعدها: دوس «دوّر على الجهاز» تاني، واستنى القايمة تظهر، وبعدين اختار القارئ. لو مش ظاهر خالص: اتأكد إن البلوتوث مفتوح وإن القارئ مش متوصل ببرنامج تاني.',
-        cls: 'bad'
-      };
+      return { html: '<b>مفيش جهاز اتختار.</b> نافذة اختيار الأجهزة اتقفلت من غير اختيار.<br>الخطوة اللي بعدها: دوس «دوّر على الجهاز» تاني، واستنى القايمة تظهر، وبعدين اختار القارئ. لو مش ظاهر خالص: اتأكد إن البلوتوث مفتوح وإن القارئ مش متوصل ببرنامج تاني.', cls: 'bad' };
     }
     if (name === 'SecurityError') {
-      return {
-        html: '<b>المتصفح رفض العملية لأسباب أمان.</b> غالبًا الصفحة مش https، أو البلوتوث ممنوع من إعدادات النظام.<br>الخطوة اللي بعدها: افتح الرابط https، واتأكد إن إذن «الأجهزة القريبة» متاح للمتصفح في إعدادات أندرويد.',
-        cls: 'bad'
-      };
+      return { html: '<b>المتصفح رفض العملية لأسباب أمان.</b> غالبًا الضغط مش لمسة حقيقية، أو الصفحة مش https، أو البلوتوث ممنوع من إعدادات النظام.<br>الخطوة اللي بعدها: دوس الزرار بإيدك على الرابط https، واتأكد إن إذن «الأجهزة القريبة» متاح للمتصفح في إعدادات أندرويد.', cls: 'bad' };
     }
     if (name === 'NetworkError') {
-      return {
-        html: '<b>الاتصال فشل بعد ما الجهاز اتختار.</b> ده معناه إن الجهاز اتربط لكن الـGATT مش فتح.<br>الخطوة اللي بعدها: ١) اقفل أي برنامج OBD تاني. ٢) شيل القارئ من قايمة البلوتوث المقترنة في إعدادات الموبايل. ٣) دوس زرار القارئ لو فيه. ٤) جرّب تاني. لو فضل يفشل، القارئ ممكن يكون Classic بس مش BLE.',
-        cls: 'bad'
-      };
+      return { html: '<b>الاتصال فشل بعد ما الجهاز اتختار.</b> ده معناه إن الجهاز اتربط لكن الـGATT مش فتح.<br>الخطوة اللي بعدها: ١) اقفل أي برنامج OBD تاني. ٢) شيل القارئ من قايمة البلوتوث المقترنة في إعدادات الموبايل. ٣) دوس زرار القارئ لو فيه. ٤) جرّب تاني. لو فضل يفشل، القارئ ممكن يكون Classic بس مش BLE.', cls: 'bad' };
     }
     if (name === 'NotSupportedError' || /not supported/i.test(m)) {
-      return {
-        html: '<b>الجهاز مش بيدعم الخدمة المطلوبة.</b> القارئ ده ممكن يكون بلوتوث كلاسيك (SPP) مش BLE.<br>الخطوة اللي بعدها: جرّب من تطبيق الشركة المصنعة الأول؛ لو شغال هناك بس، يبقى هو كلاسيك و Web Bluetooth مش هينفع معاه من المتصفح.',
-        cls: 'bad'
-      };
+      return { html: '<b>الجهاز مش بيدعم الخدمة المطلوبة.</b> القارئ ده ممكن يكون بلوتوث كلاسيك (SPP) مش BLE.<br>الخطوة اللي بعدها: جرّب من تطبيق الشركة المصنعة الأول؛ لو شغال هناك بس، يبقى هو كلاسيك و Web Bluetooth مش هينفع معاه من المتصفح.', cls: 'bad' };
     }
     return { html: '<b>حصل خطأ:</b> ' + esc(name) + ' — ' + esc(m) + '<br>الخطوة اللي بعدها: جرّب تقفل الصفحة وتفتحها تاني، وتأكد إن البلوتوث شغال.', cls: 'bad' };
   }
 
+  /* ---------- أدوات تحليل الردود ---------- */
+  // بيرجّع مصفوفة البايتات من رد زي "41 00 80 00 00 03" (بيتجاهل SEARCHING... وأي نص)
+  function hexBytes(raw) {
+    var out = [];
+    var s = String(raw || '').toUpperCase().replace(/SEARCHING\.\.\./g, ' ').replace(/BUS INIT[^A-Z]*/g, ' ');
+    var parts = s.split(/[^0-9A-F]+/);
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].length >= 2) {
+        for (var j = 0; j + 1 < parts[i].length + 1; j += 2) {
+          var h = parts[i].substr(j, 2);
+          if (h.length === 2) out.push(parseInt(h, 16));
+        }
+      }
+    }
+    return out;
+  }
+
+  // خريطة الـPIDs المدعومة من رد 0100: "41 00 B0 B1 B2 B3"
+  function parseSupport(raw) {
+    var b = hexBytes(raw);
+    var idx = -1;
+    for (var i = 0; i + 5 < b.length; i++) {
+      if (b[i] === 0x41 && b[i + 1] === 0x00) { idx = i; break; }
+    }
+    if (idx < 0) return null;
+    var bytes = b.slice(idx + 2, idx + 6);
+    if (bytes.length < 4) return null;
+    return {
+      bytes: bytes,
+      supports: function (pid) {
+        if (pid < 1 || pid > 32) return false;
+        var bi = (pid - 1) >> 3;
+        var mask = 1 << (7 - ((pid - 1) & 7));
+        return (bytes[bi] & mask) !== 0;
+      }
+    };
+  }
+
+  function parseRpm(raw) {
+    var b = hexBytes(raw);
+    for (var i = 0; i + 3 < b.length; i++) {
+      if (b[i] === 0x41 && b[i + 1] === 0x0C) {
+        return ((b[i + 2] * 256) + b[i + 3]) / 4;
+      }
+    }
+    return null;
+  }
+
+  function parseDtcCount(raw) {
+    var b = hexBytes(raw);
+    for (var i = 0; i + 1 < b.length; i++) {
+      if (b[i] === 0x43) return b[i + 1];
+    }
+    return null;
+  }
+
+  function isNoData(raw) {
+    var s = String(raw || '').toUpperCase();
+    return /NO\s*DATA/.test(s) || /UNABLE TO CONNECT/.test(s) || /CAN\s*ERROR/.test(s) || /BUS\s*(INIT|ERROR)/.test(s) || /STOPPED/.test(s) || s.trim() === '';
+  }
+
+  /* ---------- الاتصال ---------- */
   async function connect() {
     var prob = supportProblem();
     if (prob) { setStatus('مش هيشتغل هنا', 'bad'); showMsg(prob.html, prob.cls); return; }
@@ -207,11 +291,7 @@
     showMsg('');
 
     try {
-      device = await navigator.bluetooth.requestDevice({
-        acceptAllDevices: true,
-        optionalServices: KNOWN_SERVICES
-      });
-
+      device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: KNOWN_SERVICES });
       log('=== جهاز: ' + device.name + ' — id: ' + device.id, 'ok');
       $('deviceInfo').innerHTML = '<b>الجهاز:</b> ' + esc(device.name || '(من غير اسم)') + '<br><b>id:</b> ' + esc(device.id);
 
@@ -220,6 +300,7 @@
         log('!! الجهاز فصل الاتصال', 'err');
         $('connectBtn').disabled = false;
         $('connectBtn').textContent = 'دوّر على الجهاز';
+        $('scanBtn').disabled = true;
       });
 
       setStatus('بيتصل…', 'busy');
@@ -284,8 +365,6 @@
       $('connectBtn').onclick = function () { location.reload(); };
 
       await handshake();
-      setStatus('خلص', 'ok');
-      showMsg('<b>خلصت المحاولة.</b> شوف اللوج فوق: كل أمر وردّه بالحرف. لو الردود كلها فاضية أو «NO DATA»، ده معناه إن القناة اللي بنكتب عليها مش هي الصح — ابعتلي اللوج.', 'ok');
 
     } catch (e) {
       var d = describeError(e);
@@ -309,10 +388,7 @@
         var out = rxBuf; rxBuf = '';
         resolve(out);
       }
-      function poke() {
-        clearTimeout(timer);
-        timer = setTimeout(finish, quietMs);
-      }
+      function poke() { clearTimeout(timer); timer = setTimeout(finish, quietMs); }
       rxWaiters.push(poke);
       timer = setTimeout(finish, quietMs);
       hard = setTimeout(finish, hardMs);
@@ -342,21 +418,136 @@
     return raw;
   }
 
+  function setProto(num) { $('outProto').textContent = num || '—'; }
+  function setHeader(h) { $('outHeader').textContent = h || '—'; }
+
+  async function selectEcu(h) {
+    await send('ATSH' + h.req, 400, 2500);
+    await send('ATCRA' + h.res, 400, 2500);
+  }
+
+  /* ---------- التهيئة + اختيار الوحدة ---------- */
   async function handshake() {
-    var steps = [
-      { cmd: 'ATZ', quiet: 1200, hard: 6000, note: 'إعادة تشغيل القارئ' },
-      { cmd: 'ATE0', quiet: 500, hard: 3000, note: 'إلغاء صدى الأوامر' },
-      { cmd: 'ATSP0', quiet: 500, hard: 3000, note: 'اختيار البروتوكول تلقائي' },
-      { cmd: '0100', quiet: 900, hard: 6000, note: 'PID المدعومة' },
-      { cmd: '010C', quiet: 700, hard: 4000, note: 'لفّات الموتور (RPM)' },
-      { cmd: '03', quiet: 800, hard: 5000, note: 'أكواد الأعطال المخزّنة' },
-      { cmd: '0600', quiet: 900, hard: 6000, note: 'نتايج اختبارات Mode 06' }
-    ];
-    for (var i = 0; i < steps.length; i++) {
-      log('--- ' + steps[i].note, 'ok');
-      await send(steps[i].cmd, steps[i].quiet, steps[i].hard);
-      await new Promise(function (r) { setTimeout(r, 150); });
+    // ١) إعادة تشغيل وإطفاء الصدى
+    log('--- إعادة تشغيل القارئ', 'ok');
+    await send('ATZ', 1200, 6000);
+    await send('ATE0', 500, 3000);
+
+    // ٢) البروتوكول: تلقائي الأول (عشان نعرف العربية بتتكلم إيه)، وبعدها CAN صريح
+    log('--- البروتوكول التلقائي', 'ok');
+    await send('ATSP0', 500, 3000);
+    var dpn = await send('ATDPN', 500, 3000);
+    var autoNum = (hexOrText(dpn) || '').replace(/[^0-9A-F]/gi, '');
+    log('  (ATDPN: ' + (autoNum || '؟') + ')', 'info');
+
+    log('--- تثبيت CAN 11bit/500k (ATSP6)', 'ok');
+    var sp6 = await send('ATSP6', 500, 3000);
+    if (isNoData(sp6) || /ERROR|\?/.test(String(sp6))) {
+      log('  ATSP6 مش مقبول — رجعنا للتلقائي ATSP0', 'err');
+      await send('ATSP0', 500, 3000);
     }
+    var dpn2 = await send('ATDPN', 500, 3000);
+    protocol = (hexOrText(dpn2) || '').replace(/[^0-9A-F]/gi, '') || autoNum || '؟';
+    setProto('CAN 11/500 · ' + protocol);
+
+    // ٣) جرّب الهيدرز بالترتيب لحد ما نلاقي وحدة بترد بلفات الموتور
+    setStatus('بيدوّر على وحدة الموتور…', 'busy');
+    var winner = null, rows = [];
+
+    for (var i = 0; i < ECU_HEADERS.length; i++) {
+      var h = ECU_HEADERS[i];
+      log('--- هيدر ' + h.req + ' (رد ' + h.res + ') — ' + h.label, 'info');
+      await selectEcu(h);
+
+      var sup = await send('0100', 900, 6000);
+      var map = parseSupport(sup);
+      var rpmSupported = map ? map.supports(0x0C) : false;
+      var rpmRaw = await send('010C', 800, 5000);
+      var rpm = parseRpm(rpmRaw);
+
+      rows.push({
+        req: h.req, res: h.res, label: h.label,
+        answered: !isNoData(sup) || !isNoData(rpmRaw),
+        pids: map ? map.bytes.map(function (b) { return ('0' + b.toString(16).toUpperCase()).slice(-2); }).join(' ') : '—',
+        rpmSupported: rpmSupported,
+        rpm: rpm
+      });
+
+      if (rpm !== null) { winner = h; break; }
+    }
+
+    renderScan(rows);
+
+    if (winner) {
+      workingHeader = winner.req;
+      setHeader(winner.req + ' → ' + winner.res);
+      log('=== الوحدة اللي بترد بلفات الموتور: ' + winner.req + ' (رد ' + winner.res + ')', 'ok');
+      await selectEcu(winner);
+
+      var rpmFinal = parseRpm(await send('010C', 800, 5000));
+      var dtcRaw = await send('03', 900, 6000);
+      var dtcCount = parseDtcCount(dtcRaw);
+
+      setStatus('خلص', 'ok');
+      showMsg('<b>تمام — لقينا وحدة الموتور.</b> البروتوكول <b>' + esc(protocol) + '</b> والهيدر <b>' + esc(winner.req) + '</b> (الردود من <b>' + esc(winner.res) + '</b>).<br>لفات الموتور دلوقتي: <b>' + (rpmFinal !== null ? Math.round(rpmFinal) + ' RPM' : 'مش قريت') + '</b>' +
+        (dtcCount !== null ? ' · أكواد الأعطال المخزّنة: <b>' + dtcCount + '</b>' : '') +
+        '<br>ابعتلي اللوج ده زي ما هو.', 'ok');
+    } else {
+      setStatus('مفيش وحدة ردّت بلفات', 'bad');
+      setHeader('مفيش');
+      showMsg('<b>ولا هيدر من 7E0 لـ7E7 ردّ بلفات الموتور (010C).</b> ده معناه إن البروتوكول مش CAN 11bit/500، أو إن العربية بتحتاج بروتوكول تاني، أو إن القارئ مش قادر يدخل وضع التشخيص.<br>الخطوة اللي بعدها: ابعتلي اللوج كامل — هنشوف فيه أي هيدر رد بأي حاجة، ومنه نحدد البروتوكول الصح (جرّب «قراءة كل الوحدات» كمان).', 'bad');
+    }
+
+    $('scanBtn').disabled = false;
+    $('scanBtn').onclick = fullScan;
+  }
+
+  function hexOrText(raw) {
+    var s = String(raw || '').replace(/\r|\n/g, ' ').trim();
+    s = s.replace(/^[>\s]+/, '');
+    return s;
+  }
+
+  /* ---------- قراءة كل الوحدات ---------- */
+  async function fullScan() {
+    $('scanBtn').disabled = true;
+    setStatus('بيمسح كل الوحدات…', 'busy');
+    var rows = [];
+    for (var i = 0; i < ECU_HEADERS.length; i++) {
+      var h = ECU_HEADERS[i];
+      log('=== مسح ' + h.req + ' / ' + h.res + ' — ' + h.label, 'info');
+      await selectEcu(h);
+      var sup = await send('0100', 800, 5000);
+      var map = parseSupport(sup);
+      var rpmRaw = await send('010C', 700, 4000);
+      var dtcRaw = await send('03', 800, 5000);
+      rows.push({
+        req: h.req, res: h.res, label: h.label,
+        answered: !isNoData(sup) || !isNoData(rpmRaw) || !isNoData(dtcRaw),
+        pids: map ? map.bytes.map(function (b) { return ('0' + b.toString(16).toUpperCase()).slice(-2); }).join(' ') : '—',
+        rpmSupported: map ? map.supports(0x0C) : false,
+        rpm: parseRpm(rpmRaw),
+        dtc: parseDtcCount(dtcRaw)
+      });
+    }
+    renderScan(rows);
+    setStatus('خلص المسح', 'ok');
+    var hits = rows.filter(function (r) { return r.answered; }).length;
+    showMsg('<b>المسح خلص.</b> ' + hits + ' وحدة من ' + rows.length + ' ردّت بأي حاجة. شوف الجدول تحت واللوج.', hits ? 'ok' : 'bad');
+    $('scanBtn').disabled = false;
+  }
+
+  function renderScan(rows) {
+    var el = $('scanBody');
+    var html = '<table class="scan"><thead><tr><th>هيدر</th><th>رد</th><th>PIDs</th><th>0C?</th><th>RPM</th><th>DTC</th></tr></thead><tbody>';
+    rows.forEach(function (r) {
+      html += '<tr><td>' + esc(r.req) + '</td><td>' + esc(r.res) + '</td><td>' + esc(r.pids) + '</td><td>' +
+        (r.rpmSupported ? 'yes' : 'no') + '</td><td>' + (r.rpm !== null && r.rpm !== undefined ? Math.round(r.rpm) : (r.answered ? '—' : 'no data')) +
+        '</td><td>' + (r.dtc !== null && r.dtc !== undefined ? r.dtc : '—') + '</td></tr>';
+    });
+    html += '</tbody></table>';
+    el.innerHTML = html;
+    $('scanCard').style.display = 'block';
   }
 
   /* ---------- ربط ---------- */
