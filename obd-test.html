@@ -1,3 +1,4 @@
+<!-- obd-test v2 — 2026-12-24: send() بيستنى > من القارئ · ترتيب ATSP0→ATSP3→ATSP5→CAN · تقرير عربي -->
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -142,15 +143,16 @@
     '0000ffe0-0000-1000-8000-00805f9b34fb'
   ];
 
-  /* سلم المحاولات — بالترتيب. كل احتمال بيبدأ من حالة نضيفة (ATD) عشان مفيش فلتر ولا هيدر قديم يفضل شغال. */
+  /* سلم المحاولات — بالترتيب. عربيات السوق المصري القديمة أغلبها ISO 9141-2 (خط K)،
+     فبنجرّب ISO 9141 وKWP قبل CAN، وCAN آخر حاجة. كل احتمال بيبدأ من ATD (مصنع). */
   var STRATEGIES = [
-    { id: 'auto',       label: 'تلقائي بدون هيدر',            cmds: ['ATSP0'],                     addr: 'بدون هيدر' },
-    { id: 'auto_7df',   label: 'تلقائي + عنوان وظيفي 7DF',    cmds: ['ATSP0', 'ATSH7DF'],          addr: '7DF' },
-    { id: 'can11_f',    label: 'CAN 11/500 + 7DF (وظيفي)',    cmds: ['ATSP6', 'ATSH7DF'],          addr: '7DF', can11: true },
-    { id: 'can11_p',    label: 'CAN 11/500 + 7E0 (فيزيائي)',  cmds: ['ATSP6', 'ATSH7E0'],          addr: '7E0', can11: true },
-    { id: 'can29_f',    label: 'CAN 29/500 + 18DB33F1',       cmds: ['ATSP7', 'ATSH18DB33F1'],     addr: '18DB33F1' },
-    { id: 'can11_250',  label: 'CAN 11/250 + 7DF',            cmds: ['ATSP8', 'ATSH7DF'],          addr: '7DF' },
-    { id: 'can29_250',  label: 'CAN 29/250 + 18DB33F1',       cmds: ['ATSP9', 'ATSH18DB33F1'],     addr: '18DB33F1' }
+    { id: 'auto',      label: 'تلقائي ATSP0',               proto: 'ATSP0', addr: 'بدون هيدر' },
+    { id: 'iso9141',   label: 'ISO 9141-2 خط K (ATSP3)',    proto: 'ATSP3', addr: 'بدون هيدر' },
+    { id: 'kwp_fast',  label: 'ISO 14230-4 KWP fast (ATSP5)', proto: 'ATSP5', addr: 'بدون هيدر' },
+    { id: 'can11',     label: 'CAN 11/500 (ATSP6)',         proto: 'ATSP6', hdr: 'ATSH7DF', addr: '7DF' },
+    { id: 'can29',     label: 'CAN 29/500 (ATSP7)',         proto: 'ATSP7', hdr: 'ATSH18DB33F1', addr: '18DB33F1' },
+    { id: 'can11_250', label: 'CAN 11/250 (ATSP8)',         proto: 'ATSP8', hdr: 'ATSH7DF', addr: '7DF' },
+    { id: 'can29_250', label: 'CAN 29/250 (ATSP9)',         proto: 'ATSP9', hdr: 'ATSH18DB33F1', addr: '18DB33F1' }
   ];
 
   var $ = function (id) { return document.getElementById(id); };
@@ -259,10 +261,11 @@
   }
 
   /* ---------- أكواد الأعطال ---------- */
-  function parseDtcs(raw) {
+  function parseDtcs(raw, want) {
     var b = hexBytes(raw);
     var idx = -1;
-    for (var i = 0; i + 1 < b.length; i++) { if (b[i] === 0x43) { idx = i; break; } }
+    want = want || 0x43;
+    for (var i = 0; i + 1 < b.length; i++) { if (b[i] === want) { idx = i; break; } }
     if (idx < 0) return null;
     var count = b[idx + 1];
     var codes = [];
@@ -393,46 +396,56 @@
     }
   }
 
-  /* ---------- إرسال ---------- */
-  function waitForResponse(quietMs, hardMs) {
+  /* ---------- قناة واحدة: أمر واحد في المرة، والرد بينتهي عند '>' ---------- */
+  var rxBuf = '', txQueue = Promise.resolve(), recovering = false;
+
+  function raw(s) {
+    var b = new TextEncoder().encode(s);
+    return writeChar.properties.writeWithoutResponse ? writeChar.writeValueWithoutResponse(b) : writeChar.writeValueWithResponse(b);
+  }
+
+  function waitPrompt(ms, searchMs) {                 // '>' = القارئ خلّص
     return new Promise(function (resolve) {
-      var done = false, timer = null, hard = null;
-      function finish() {
-        if (done) return;
-        done = true;
-        clearTimeout(timer); clearTimeout(hard);
-        rxWaiters = rxWaiters.filter(function (f) { return f !== poke; });
-        var out = rxBuf; rxBuf = '';
-        resolve(out);
-      }
-      function poke() { clearTimeout(timer); timer = setTimeout(finish, quietMs); }
-      rxWaiters.push(poke);
-      timer = setTimeout(finish, quietMs);
-      hard = setTimeout(finish, hardMs);
+      var t0 = Date.now();
+      (function tick() {
+        var i = rxBuf.indexOf('>');
+        if (i >= 0) { var out = rxBuf.slice(0, i); rxBuf = rxBuf.slice(i + 1); return resolve({ raw: out, ok: true }); }
+        var lim = /SEARCHING|BUS\s*INIT/i.test(rxBuf) ? searchMs : ms;    // البحث بياخد ٥–٢٠ ث
+        if (Date.now() - t0 >= lim) { var o = rxBuf; rxBuf = ''; return resolve({ raw: o, ok: false }); }
+        setTimeout(tick, 40);
+      })();
     });
   }
 
-  async function send(cmd, quietMs, hardMs) {
-    quietMs = quietMs || 500;
-    hardMs = hardMs || 4000;
-    log('> ' + cmd, 'cmd');
-    var payload = new TextEncoder().encode(cmd + '\r');
-    try {
-      if (writeChar.properties.writeWithoutResponse && writeChar.writeValueWithoutResponse) {
-        await writeChar.writeValueWithoutResponse(payload);
-      } else if (writeChar.writeValueWithResponse) {
-        await writeChar.writeValueWithResponse(payload);
-      } else {
-        await writeChar.writeValue(payload);
-      }
-    } catch (e) {
-      log('!! الكتابة فشلت على ' + cmd + ': ' + e.name + ' ' + e.message, 'err');
-      return '';
-    }
-    var raw = await waitForResponse(quietMs, hardMs);
-    if (raw === '') log('  (مفيش رد)', 'err');
-    else logRaw('  رد', raw);
-    return raw;
+  /* القارئ فضل بيدوّر (مفيش >): بنوقّفه بـCR قبل أي أمر تاني، ولو ما رجعش بنعمله ATZ */
+  function recover() {
+    if (recovering) return Promise.resolve();
+    recovering = true;
+    log('  → القناة لسه مشغولة: بوقّف البحث (CR)', 'info');
+    return raw('\r').then(function () { return waitPrompt(3000, 5000); }).then(function (r) {
+      if (r.ok) return null;
+      log('  → القارئ ما رجعش، بعمل ATZ', 'err');
+      return raw('ATZ\r').then(function () { return waitPrompt(6000, 8000); });
+    }).catch(function () { }).then(function () { recovering = false; rxBuf = ''; });
+  }
+
+  function sendNow(cmd, ms, searchMs) {
+    rxBuf = ''; log('> ' + cmd, 'cmd');
+    var hang = new Promise(function (_, no) { setTimeout(function () { no(new Error('WRITE_TIMEOUT')); }, 5000); });
+    return Promise.race([raw(cmd + '\r'), hang])
+      .catch(function (e) { log('!! الكتابة فشلت على ' + cmd + ': ' + ((e && e.name) || e), 'err'); return null; })
+      .then(function () { return waitPrompt(ms || 5000, searchMs || 30000); })
+      .then(function (r) {
+        if (r.ok) { logRaw('  رد', r.raw); return r.raw; }
+        log('  (مفيش > — القناة ما خلصتش)', 'err');
+        return recover().then(function () { return r.raw; });
+      });
+  }
+
+  function send(cmd, ms, searchMs) {                  // كل الأوامر بتعدي من هنا: مفيش كتابتين مع بعض
+    var run = txQueue.then(function () { return sendNow(cmd, ms, searchMs); });
+    txQueue = run.then(function () { }, function () { });   // الطابور بيمشي حتى لو أمر فشل
+    return run;
   }
 
   function setProto(v) { $('outProto').textContent = v || '—'; }
@@ -448,202 +461,177 @@
       (low ? ' — <b>واطي</b>. الجهد الواطي بيخلي وحدات العربية ترفض التشخيص وترجع أخطاء. وصّل شاحن أو شغّل الموتور وجرّب تاني.' : ' (طبيعي)');
   }
 
+  /* ---------- الجهد ---------- */
   async function readVoltage() {
-    var v = parseVoltage(await send('ATRV', 400, 2500));
+    var v = parseVoltage(await send('ATRV', 3000, 8000));
     battery = v;
     showVoltage(v);
     return v;
   }
 
-  async function readDtc() {
-    setStatus('بيقرا أكواد الأعطال…', 'busy');
+  /* ---------- أسماء البروتوكولات ---------- */
+  var PROTO_NAMES = {
+    '1': 'SAE J1850 PWM', '2': 'SAE J1850 VPW',
+    '3': 'ISO 9141-2', '4': 'ISO 14230-4 KWP (5 baud)', '5': 'ISO 14230-4 KWP (fast)',
+    '6': 'ISO 15765-4 CAN 11/500', '7': 'ISO 15765-4 CAN 29/500',
+    '8': 'ISO 15765-4 CAN 11/250', '9': 'ISO 15765-4 CAN 29/250',
+    'A': 'SAE J1939 CAN', 'B': 'ISO 15765-4 CAN (متغيّر)', 'C': 'ISO 15765-4 CAN (متغيّر)'
+  };
+  function protoName(num) { return PROTO_NAMES[num] ? (num + ' — ' + PROTO_NAMES[num]) : (num ? 'نوع ' + num : '؟'); }
+
+  /* ATDPN بيرجع زي "A6" (تلقائي) أو "3" (مثبّت) */
+  function dpnProtocol(raw) {
+    var s = String(raw || '').toUpperCase().replace(/SEARCHING\.\.\./g, ' ').replace(/>/g, ' ').trim();
+    var m = s.match(/A\s*([0-9A-C])/) || s.match(/([0-9A-C])\s*$/);
+    if (!m) return { num: '', auto: /A/.test(s) };
+    return { num: m[1], auto: /^\s*A/.test(s) };
+  }
+
+  /* ---------- تصنيف الرد ---------- */
+  function classify(raw) {
+    var s = String(raw || '').toUpperCase();
+    var b = hexBytes(raw);
+    for (var i = 0; i + 1 < b.length; i++) {
+      if (b[i] === 0x41 && b[i + 1] === 0x00) return { kind: 'ok', label: 'رد' };
+    }
+    if (/STOPPED/.test(s)) return { kind: 'stopped', label: 'STOPPED — البحث اتقطع' };
+    if (/CAN\s*ERROR/.test(s)) return { kind: 'canError', label: 'CAN ERROR' };
+    if (/BUS\s*INIT[^A-Z]*ERROR/.test(s)) return { kind: 'busInit', label: 'فشل تهيئة الناقل' };
+    if (/UNABLE\s*TO\s*CONNECT/.test(s)) return { kind: 'unable', label: 'مش قادر يتصل' };
+    if (/NO\s*DATA/.test(s)) return { kind: 'noData', label: 'مفيش رد' };
+    if (/SEARCHING/.test(s)) return { kind: 'cut', label: 'البحث اتقطع' };
+    if (/^\s*\?\s*$/.test(s)) return { kind: 'reject', label: 'الأمر مرفوض' };
+    if (!s.trim()) return { kind: 'silent', label: 'مفيش رد خالص' };
+    return { kind: 'other', label: 'رد مش مفهوم' };
+  }
+
+  /* ---------- محاولة بروتوكول واحدة ---------- */
+  async function tryProtocol(st) {
+    log('=== ' + st.label, 'info');
+    await send('ATD', 3000);                 // إرجاع المصنع: بيشيل أي هيدر/فلتر/بروتوكول قديم
+    await send('ATE0', 3000);
+    await send('ATAT1', 3000);
+    await send(st.proto, 4000, 30000);
+    if (st.hdr) await send(st.hdr, 3000);
+    var sup = await send('0100', 5000, 30000);   // SEARCHING على ISO 9141 بياخد ٥–٢٠ ث
+    var cls = classify(sup);
+    var map = parseSupport(sup);
+    var pr = dpnProtocol(await send('ATDPN', 3000));
+    var pids = map ? map.bytes.map(function (b) { return ('0' + b.toString(16).toUpperCase()).slice(-2); }).join(' ') : '—';
+    log('  → ' + cls.label + ' · ATDPN: ' + (pr.auto ? 'A' : '') + (pr.num || '؟'), cls.kind === 'ok' ? 'ok' : 'info');
+    return { st: st, cls: cls, map: map, pids: pids, dpn: pr, raw: sup };
+  }
+
+  /* ---------- أكواد الأعطال ---------- */
+  async function readDtc(skipSetup) {
     var box = $('dtcBox');
     box.innerHTML = '';
     box.style.display = 'block';
-    await send('ATD', 250, 2500);
-    await send('ATE0', 250, 2500);
-    await send('ATSP0', 250, 2500);
-    var stored = await send('03', 1200, 6000);
-    renderDtcs(box, 'أكواد مخزّنة (03)', parseDtcs(stored));
-    var pending = await send('07', 1200, 6000);
-    renderDtcs(box, 'أكواد معلّقة (07)', parseDtcs(pending));
-    setStatus('الأكواد اتقرت', 'ok');
+    if (!skipSetup) await send('ATE0', 3000);
+    var stored = await send('03', 5000, 30000);
+    var sRes = parseDtcs(stored, 0x43);
+    renderDtcs(box, 'أكواد مخزّنة (03)', sRes);
+    var pending = await send('07', 5000, 30000);
+    var pRes = parseDtcs(pending, 0x47);
+    renderDtcs(box, 'أكواد معلّقة (07)', pRes);
+    return { stored: sRes, pending: pRes, storedRaw: stored, pendingRaw: pending };
   }
 
-  async function applyStrategy(st) {
-    log('=== احتمال: ' + st.label, 'info');
-    await send('ATD', 250, 2500);   // إرجاع كل الإعدادات للأصل: بيشيل أي هيدر أو فلتر قديم
-    await send('ATE0', 250, 2500);
-    await send('ATAT1', 250, 2500); // توقيت متكيّف — بيقلل CAN ERROR على الوحدات البطيئة
-    for (var i = 0; i < st.cmds.length; i++) await send(st.cmds[i], 250, 2500);
-    var dpn = await send('ATDPN', 250, 2500);
-    protocol = (String(dpn).match(/[0-9A-F]/gi) || []).join('') || '؟';
-    log('  (ATDPN: ' + protocol + ')', 'info');
+  /* ---------- الخلاصة بالعربي ---------- */
+  function reasonText(rows) {
+    var kinds = {};
+    rows.forEach(function (r) { kinds[r.cls.kind] = (kinds[r.cls.kind] || 0) + 1; });
+    if (kinds.stopped || kinds.cut) return 'البحث اتقطع: القارئ بدأ يدوّر على البروتوكول وما خلّصش (أو اتبعت أمر تاني وهو بيدوّر). جرّب تاني والموتور شغّال.';
+    if (kinds.canError && Object.keys(kinds).length === 1) return 'العربية مش CAN: كل بروتوكولات CAN رجّعت CAN ERROR، وبروتوكولات ISO 9141/KWP مارجّعتش رد. اتأكد إن الكونتاكت مفتوح والقارئ داخل للمنفذ كويس.';
+    if (kinds.noData || kinds.unable) return 'العربية مش بترد على البروتوكولات دي: القارئ بيوصل، بس مفيش وحدة تحكم موتور بترد على طلب التشخيص. غالبًا الكونتاكت مقفول، أو خط K/L متوصّلش، أو العربية مش OBD-II أصلاً.';
+    if (kinds.reject) return 'القارئ مش بيقبل أمر بدء التشخيص (بيرد «?»). غالبًا ده كلون مش متوافق.';
+    if (kinds.silent) return 'مفيش أي رد من القارئ نفسه: القناة مفتوحة بس القارئ ساكت. افصل ووصّل تاني، ولو فيه زرار دوسه.';
+    return 'مفيش بروتوكول نجح. جرّب والموتور شغّال، وشوف اللوج تحت.';
   }
 
-  /* محاولة واحدة: 0100 وبعدها 010C */
-  async function tryOnce() {
-    var sup = await send('0100', 800, 4000);
-    var map = parseSupport(sup);
-    var rpmRaw = await send('010C', 700, 3500);
+  function buildReport(winner, rows, dtc, rpm) {
+    var html = '';
+    if (winner) {
+      var pr = winner.dpn;
+      var real = pr.num ? protoName(pr.num) : protoName(winner.st.proto.replace('ATSP', ''));
+      html = '<b>العربية بترد.</b><br>' +
+        'البروتوكول اللي اشتغل: <b>' + esc(real) + '</b>' + (pr.auto ? ' (اختاره القارئ تلقائيًا)' : ' (مثبّت)') + '<br>' +
+        'الطريقة: ' + esc(winner.st.label) + ' · بعد <b>' + rows.length + '</b> محاولة' +
+        (battery !== null ? ' · الجهد <b>' + battery.toFixed(1) + ' فولت</b>' : '') + '<br>' +
+        'أكواد مخزّنة: <b>' + (dtc && dtc.stored ? (dtc.stored.count === 0 ? 'مفيش' : dtc.stored.codes.join(' ')) : 'مفيش رد') + '</b>' +
+        ' · معلّقة: <b>' + (dtc && dtc.pending ? (dtc.pending.count === 0 ? 'مفيش' : dtc.pending.codes.join(' ')) : 'مفيش رد') + '</b>' +
+        (rpm !== null ? ' · لفات الموتور: <b>' + Math.round(rpm) + '</b>' : '');
+      return { html: html, cls: 'ok' };
+    }
+    var lines = rows.map(function (r) { return esc(r.st.label) + ': ' + esc(r.cls.label); }).join('<br>');
     return {
-      map: map,
-      rpm: parseRpm(rpmRaw),
-      canError: isCanError(sup) || isCanError(rpmRaw),
-      noData: isNoData(sup) && isNoData(rpmRaw),
-      answered: !isNoData(sup) || !isNoData(rpmRaw),
-      pids: map ? map.bytes.map(function (b) { return ('0' + b.toString(16).toUpperCase()).slice(-2); }).join(' ') : '—'
+      html: '<b>مفيش بروتوكول رد على العربية دي.</b><br>' + reasonText(rows) +
+        '<br><span class="small">' + rows.length + ' محاولة: ' + lines + '</span>',
+      cls: 'bad'
     };
   }
 
-  /* ---------- التهيئة + سلم المحاولات ---------- */
-  async function handshake() {
+  /* ---------- التشغيل الكامل ---------- */
+  async function runAll() {
+    $('scanBtn').disabled = true;
+    $('dtcBtn').disabled = true;
+    setStatus('بيجرّب البروتوكولات…', 'busy');
+    showMsg('');
+    $('dtcBox').style.display = 'none';
+    var rows = [], winner = null;
+
     log('--- إعادة تشغيل القارئ', 'ok');
-    await send('ATZ', 1200, 6000);
-    await send('ATE0', 500, 3000);
+    await send('ATZ', 6000, 10000);
+    await send('ATE0', 3000);
 
     log('--- جهد البطارية', 'ok');
     await readVoltage();
 
-    log('--- أكواد الأعطال', 'ok');
-    await readDtc();
-
-    $('dtcBtn').disabled = false;
-    $('dtcBtn').onclick = function () { readDtc(); };
-    $('scanBtn').disabled = false;
-    $('scanBtn').onclick = function () { runLive(); };
-
-    setStatus('متصل — الأكواد اتقرت', 'ok');
-    showMsg('<b>القارئ متصل.</b> اقرا الأكواد فوق. لو محتاج بيانات حية (لفات/حرارة)، دوس «جرّب القراءة الحية» — بس على العربية دي غالبًا مش هتشتغل، والسبب مكتوب بعد المحاولة.', 'ok');
-  }
-
-  async function runLive() {
-    setStatus('بيجرّب القراءة الحية…', 'busy');
-    showMsg('');
-    var rows = [];
-    var winner = null;
-
     for (var i = 0; i < STRATEGIES.length; i++) {
-      var st = STRATEGIES[i];
-      await applyStrategy(st);
-      var r = await tryOnce();
-
-      var resLabel, resCls;
-      if (r.rpm !== null) { resLabel = 'نجح'; resCls = 'res-ok'; }
-      else if (r.canError) { resLabel = 'CAN ERROR'; resCls = 'res-bad'; }
-      else if (r.noData) { resLabel = 'مفيش رد'; resCls = 'res-bad'; }
-      else { resLabel = 'رد بدون لفات'; resCls = 'res-mid'; }
-
-      rows.push({ label: st.label, addr: st.addr, proto: protocol, pids: r.pids, res: resLabel, cls: resCls, rpm: r.rpm });
+      var r = await tryProtocol(STRATEGIES[i]);
+      rows.push(r);
       renderScan(rows);
-
-      if (r.rpm !== null) { winner = { st: st, r: r }; break; }
-
-      // CAN ERROR = القارئ مش قادر على البروتوكول ده. منلفش على هيدرز — نقفل ونروح للاحتمال اللي بعده.
-      if (r.canError) { log('  → CAN ERROR: بنسيب البروتوكول ده فورًا ونجرّب اللي بعده', 'err'); continue; }
-
-      // رد ببيت ماب بس من غير لفات: جرّب العناوين الفيزيائية جوه نفس البروتوكول (بس لو مش CAN ERROR)
-      if (r.map && !r.map.supports(0x0C) && st.can11) {
-        log('  → البيت ماب مفيهوش 0C، بنجرّب 7E1..7E7 جوه نفس البروتوكول', 'info');
-        var phys = await sweepPhysical(rows);
-        if (phys) { winner = { st: st, r: phys }; break; }
-      }
+      if (r.cls.kind === 'ok') { winner = r; break; }   // أول نجاح = خلاص، مش بنكمل
     }
 
-    finishRun(winner, rows);
-  }
-
-  async function sweepPhysical(rows) {
-    for (var n = 1; n <= 7; n++) {
-      var hdr = '7E' + n;
-      log('  --- عنوان فيزيائي ' + hdr, 'info');
-      await send('ATSH' + hdr, 400, 2500);
-      var r = await tryOnce();
-      var resLabel = r.rpm !== null ? 'نجح' : (r.canError ? 'CAN ERROR' : (r.noData ? 'مفيش رد' : 'رد بدون لفات'));
-      rows.push({
-        label: 'CAN 11/500 + ' + hdr, addr: hdr, proto: protocol, pids: r.pids,
-        res: resLabel, cls: r.rpm !== null ? 'res-ok' : (r.canError || r.noData ? 'res-bad' : 'res-mid'), rpm: r.rpm
-      });
-      renderScan(rows);
-      if (r.rpm !== null) return r;
-      if (r.canError) { log('  → CAN ERROR على ' + hdr + ': بنوقف المسح ونرجع', 'err'); return null; }
-    }
-    return null;
-  }
-
-  async function finishRun(winner, rows) {
+    var dtc = null, rpm = null;
     if (winner) {
-      workingAddr = winner.st.addr;
-      setProto('نوع ' + protocol + ' · ' + winner.st.label);
-      setAddr(workingAddr);
-      log('=== نجح: ' + winner.st.label + ' — لفات ' + Math.round(winner.r.rpm), 'ok');
-
-      var rpmFinal = parseRpm(await send('010C', 800, 4000));
-      var dtcRaw = await send('03', 900, 5000);
-      var dtc = parseDtcCount(dtcRaw);
-
-      setStatus('خلص', 'ok');
-      showMsg('<b>تمام — لقينا وحدة بترد بلفات الموتور.</b><br>' +
-        'الطريقة: <b>' + esc(winner.st.label) + '</b> · البروتوكول <b>' + esc(protocol) + '</b> · العنوان <b>' + esc(workingAddr) + '</b><br>' +
-        'لفات الموتور دلوقتي: <b>' + (rpmFinal !== null ? Math.round(rpmFinal) + ' RPM' : 'مش قريت') + '</b>' +
-        (dtc !== null ? ' · أكواد الأعطال المخزّنة: <b>' + dtc + '</b>' : '') +
-        '<br>ابعتلي اللوج ده زي ما هو.', 'ok');
+      setProto(winner.dpn.num ? protoName(winner.dpn.num) : winner.st.label);
+      setAddr(winner.st.addr);
+      log('--- أكواد الأعطال', 'ok');
+      dtc = await readDtc(true);
+      if (winner.map && winner.map.supports(0x0C)) {
+        log('--- لفات الموتور', 'ok');
+        rpm = parseRpm(await send('010C', 5000, 30000));
+      }
     } else {
-      setStatus('مفيش احتمال نجح', 'bad');
       setProto('مفيش');
       setAddr('مفيش');
-      var anyAnswer = rows.some(function (r) { return r.res === 'رد بدون لفات'; });
-      showMsg('<b>القارئ ده مش بيوصّل بيانات حية على العربية دي — بيوصّل أكواد الأعطال بس.</b><br>' +
-        'جرّبت ' + rows.length + ' طريقة (بروتوكولات وعناوين مختلفة) ومفيش وحدة ردّت بلفات الموتور. ' +
-        (anyAnswer ? 'الوحدة اللي بترد بتسمع على العنوان الوظيفي وبتدعم عدد محدود من الـPIDs، ومش بترد على عنوان فيزيائي.' : '') +
-        '<br><b>الأرضية الحقيقية من عدّاد اللفات في التابلوه</b> — سجّل فيديو للتابلوه بالصوت من الكارت اللي تحت، وده اللابل اللي موديلنا هيتعلم منه.', 'bad');
     }
+
+    var rep = buildReport(winner, rows, dtc, rpm);
+    showMsg(rep.html, rep.cls);
+    setStatus(winner ? 'خلص — العربية بترد' : 'خلص — مفيش رد', winner ? 'ok' : 'bad');
     $('scanBtn').disabled = false;
-    $('scanBtn').onclick = function () { deepScan(); };
+    $('dtcBtn').disabled = false;
   }
 
-  /* مسح موسّع: يعيد السلم كله + كل العناوين الفيزيائية، ويطلّع جدول كامل */
-  async function deepScan() {
-    $('scanBtn').disabled = true;
-    setStatus('بيمسح كل حاجة…', 'busy');
-    var rows = [];
-    await readVoltage();
-    for (var i = 0; i < STRATEGIES.length; i++) {
-      var st = STRATEGIES[i];
-      await applyStrategy(st);
-      var r = await tryOnce();
-      rows.push({
-        label: st.label, addr: st.addr, proto: protocol, pids: r.pids,
-        res: r.rpm !== null ? 'نجح' : (r.canError ? 'CAN ERROR' : (r.noData ? 'مفيش رد' : 'رد بدون لفات')),
-        cls: r.rpm !== null ? 'res-ok' : (r.canError || r.noData ? 'res-bad' : 'res-mid'), rpm: r.rpm
-      });
-      renderScan(rows);
-      if (st.can11 && !r.canError) {
-        for (var n = 1; n <= 7; n++) {
-          var hdr = '7E' + n;
-          await send('ATSH' + hdr, 400, 2500);
-          var r2 = await tryOnce();
-          rows.push({
-            label: 'CAN 11/500 + ' + hdr, addr: hdr, proto: protocol, pids: r2.pids,
-            res: r2.rpm !== null ? 'نجح' : (r2.canError ? 'CAN ERROR' : (r2.noData ? 'مفيش رد' : 'رد بدون لفات')),
-            cls: r2.rpm !== null ? 'res-ok' : (r2.canError || r2.noData ? 'res-bad' : 'res-mid'), rpm: r2.rpm
-          });
-          renderScan(rows);
-          if (r2.canError) break;
-        }
-      }
-    }
-    var hits = rows.filter(function (r) { return r.rpm !== null; }).length;
-    setStatus('خلص المسح', hits ? 'ok' : 'bad');
-    showMsg('<b>المسح الموسّع خلص.</b> ' + rows.length + ' محاولة، ' + hits + ' منها رجّعت لفات موتور. الجدول فوق فيه كل النتايج.', hits ? 'ok' : 'bad');
+  /* ---------- التهيئة ---------- */
+  async function handshake() {
+    $('dtcBtn').disabled = false;
+    $('dtcBtn').onclick = function () { readDtc(false); };
     $('scanBtn').disabled = false;
+    $('scanBtn').onclick = function () { runAll(); };
+    await runAll();
   }
 
   function renderScan(rows) {
-    var html = '<table class="scan"><thead><tr><th>#</th><th>الطريقة</th><th>عنوان</th><th>PIDs</th><th>النتيجة</th><th>RPM</th></tr></thead><tbody>';
+    var html = '<table class="scan"><thead><tr><th>#</th><th>الطريقة</th><th>ATDPN</th><th>PIDs</th><th>النتيجة</th></tr></thead><tbody>';
     rows.forEach(function (r, i) {
-      html += '<tr><td>' + (i + 1) + '</td><td>' + esc(r.label) + '</td><td>' + esc(r.addr) + '</td><td>' + esc(r.pids) +
-        '</td><td class="' + r.cls + '">' + esc(r.res) + '</td><td>' + (r.rpm !== null && r.rpm !== undefined ? Math.round(r.rpm) : '—') + '</td></tr>';
+      var good = r.cls && r.cls.kind === 'ok';
+      html += '<tr><td>' + (i + 1) + '</td><td>' + esc(r.st.label) + '</td><td>' +
+        esc(r.dpn && r.dpn.num ? (r.dpn.auto ? 'A' : '') + r.dpn.num : '—') + '</td><td>' + esc(r.pids) +
+        '</td><td class="' + (good ? 'res-ok' : 'res-bad') + '">' + esc(r.cls ? r.cls.label : '—') + '</td></tr>';
     });
     html += '</tbody></table>';
     $('scanBody').innerHTML = html;
