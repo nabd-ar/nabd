@@ -1,4 +1,4 @@
-<!-- obd-test v2 — 2026-12-24: send() بيستنى > من القارئ · ترتيب ATSP0→ATSP3→ATSP5→CAN · تقرير عربي -->
+<!-- obd-test v3 — 2026-12-24: send() بيستنى > من القارئ · ترتيب ATSP0→ATSP3→ATSP5→CAN · تقرير عربي -->
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -85,7 +85,7 @@
     <button id="connectBtn" class="btn" style="margin-top:12px">دوّر على الجهاز</button>
     <div class="row">
       <button id="dtcBtn" class="btn sm alt" disabled>اقرأ أكواد الأعطال</button>
-      <button id="scanBtn" class="btn sm" disabled>جرّب القراءة الحية</button>
+      <button id="scanBtn" class="btn sm" disabled>اقرأ العربية من الأول</button>
     </div>
     <div class="row">
       <button id="clearBtn" class="btn sm">امسح اللوج</button>
@@ -97,7 +97,7 @@
 
   <section class="card">
     <div class="kicker">سجّل فيديو للتابلوه — ده اللابل الحقيقي</div>
-    <p class="small" style="margin:0 0 10px">القراءة الحية مش متاحة من القارئ ده على العربية دي. الأرضية الحقيقية هي <b>عدّاد اللفات في التابلوه + صوت الموتور في نفس اللحظة</b>، والفيديو بيجمعهم. بيتخزن على الموبايل بس، ومش بيتبعت لأي مكان.</p>
+    <p class="small" style="margin:0 0 10px">لو القراءة الحية مش جاية من القارئ على عربيتك، الأرضية الحقيقية هي <b>عدّاد اللفات في التابلوه + صوت الموتور في نفس اللحظة</b>، والفيديو بيجمعهم. بيتخزن على الموبايل بس، ومش بيتبعت لأي مكان.</p>
     <button id="vidBtn" class="btn alt">ابدأ تسجيل فيديو</button>
     <video id="vidPreview" playsinline muted style="width:100%;border-radius:12px;margin-top:10px;display:none;background:#000"></video>
     <div id="vidActions" class="row" style="display:none">
@@ -146,13 +146,16 @@
   /* سلم المحاولات — بالترتيب. عربيات السوق المصري القديمة أغلبها ISO 9141-2 (خط K)،
      فبنجرّب ISO 9141 وKWP قبل CAN، وCAN آخر حاجة. كل احتمال بيبدأ من ATD (مصنع). */
   var STRATEGIES = [
-    { id: 'auto',      label: 'تلقائي ATSP0',               proto: 'ATSP0', addr: 'بدون هيدر' },
-    { id: 'iso9141',   label: 'ISO 9141-2 خط K (ATSP3)',    proto: 'ATSP3', addr: 'بدون هيدر' },
-    { id: 'kwp_fast',  label: 'ISO 14230-4 KWP fast (ATSP5)', proto: 'ATSP5', addr: 'بدون هيدر' },
-    { id: 'can11',     label: 'CAN 11/500 (ATSP6)',         proto: 'ATSP6', hdr: 'ATSH7DF', addr: '7DF' },
-    { id: 'can29',     label: 'CAN 29/500 (ATSP7)',         proto: 'ATSP7', hdr: 'ATSH18DB33F1', addr: '18DB33F1' },
-    { id: 'can11_250', label: 'CAN 11/250 (ATSP8)',         proto: 'ATSP8', hdr: 'ATSH7DF', addr: '7DF' },
-    { id: 'can29_250', label: 'CAN 29/250 (ATSP9)',         proto: 'ATSP9', hdr: 'ATSH18DB33F1', addr: '18DB33F1' }
+    { id: 'auto',       label: 'تلقائي ATSP0',                 proto: 'ATSP0', addr: 'بدون هيدر' },
+    { id: 'iso9141',    label: 'ISO 9141-2 خط K (ATSP3)',      proto: 'ATSP3', addr: 'بدون هيدر' },
+    { id: 'iso9141_ib', label: 'ISO 9141-2 + ATIB 10',         proto: 'ATSP3', pre: ['ATIB 10'], addr: 'بدون هيدر' },
+    { id: 'kwp5',       label: 'KWP 5-baud (ATSP4)',           proto: 'ATSP4', addr: 'بدون هيدر' },
+    { id: 'kwp5_ib',    label: 'KWP 5-baud + ATIB 10',         proto: 'ATSP4', pre: ['ATIB 10'], addr: 'بدون هيدر' },
+    { id: 'kwp_fast',   label: 'ISO 14230-4 KWP fast (ATSP5)', proto: 'ATSP5', addr: 'بدون هيدر' },
+    { id: 'can11',      label: 'CAN 11/500 (ATSP6)',           proto: 'ATSP6', hdr: 'ATSH7DF', addr: '7DF' },
+    { id: 'can29',      label: 'CAN 29/500 (ATSP7)',           proto: 'ATSP7', hdr: 'ATSH18DB33F1', addr: '18DB33F1' },
+    { id: 'can11_250',  label: 'CAN 11/250 (ATSP8)',           proto: 'ATSP8', hdr: 'ATSH7DF', addr: '7DF' },
+    { id: 'can29_250',  label: 'CAN 29/250 (ATSP9)',           proto: 'ATSP9', hdr: 'ATSH18DB33F1', addr: '18DB33F1' }
   ];
 
   var $ = function (id) { return document.getElementById(id); };
@@ -513,6 +516,7 @@
     await send('ATAT1', 3000);
     await send(st.proto, 4000, 30000);
     if (st.hdr) await send(st.hdr, 3000);
+    if (st.pre) for (var k = 0; k < st.pre.length; k++) await send(st.pre[k], 4000, 30000);
     var sup = await send('0100', 5000, 30000);   // SEARCHING على ISO 9141 بياخد ٥–٢٠ ث
     var cls = classify(sup);
     var map = parseSupport(sup);
@@ -565,7 +569,8 @@
     }
     var lines = rows.map(function (r) { return esc(r.st.label) + ': ' + esc(r.cls.label); }).join('<br>');
     return {
-      html: '<b>مفيش بروتوكول رد على العربية دي.</b><br>' + reasonText(rows) +
+      html: '<b>العربية ما ردّتش على أي بروتوكول.</b><br>' + reasonText(rows) +
+        '<br><b>جرّب القارئ على عربية ٢٠١٠ أو بعدها. لو قرا فيها، القارئ سليم والعربية دي مش بتتكلم OBD.</b>' +
         '<br><span class="small">' + rows.length + ' محاولة: ' + lines + '</span>',
       cls: 'bad'
     };
@@ -588,6 +593,7 @@
     await readVoltage();
 
     for (var i = 0; i < STRATEGIES.length; i++) {
+      setStatus('محاولة ' + (i + 1) + ' من ' + STRATEGIES.length + ' — ' + STRATEGIES[i].label, 'busy');
       var r = await tryProtocol(STRATEGIES[i]);
       rows.push(r);
       renderScan(rows);
